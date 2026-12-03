@@ -1,0 +1,34 @@
+# Line endings.
+#
+# Everything in this repository is stored with LF, and the shell script is the reason
+# this file exists rather than relying on each developer's core.autocrlf. A CRLF copy of
+# scripts/proxmox/uag-import.sh fails on the Proxmox node with
+#
+#     /root/uag-import.sh: line 2: $'\r': command not found
+#
+# which looks like a corrupt download rather than a checkout setting. PowerShell and the
+# XAML are kept LF for the same reason it is worth being deliberate at all: so a diff
+# shows what somebody changed, not which editor they used.
+
+* text=auto eol=lf
+
+# Explicit, for the files where it matters most.
+*.sh        text eol=lf
+*.ps1       text eol=lf
+*.psm1      text eol=lf
+*.psd1      text eol=lf
+*.xaml      text eol=lf
+*.ini       text eol=lf
+*.csv       text eol=lf
+*.md        text eol=lf
+*.yml       text eol=lf
+*.json      text eol=lf
+
+# Never touched.
+*.png       binary
+*.jpg       binary
+*.zip       binary
+*.qcow2     binary
+*.vhdx      binary
+*.ova       binary
+*.vmdk      binary

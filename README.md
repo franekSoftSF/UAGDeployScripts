@@ -80,7 +80,8 @@ cd uag-proxmox
 ```
 
 `Start-Uag.ps1` checks your prerequisites, imports the module and prints what to do next.
-To import it by hand instead:
+Add `-Gui` to open the desktop interface after the checks. To import the module by hand
+instead:
 
 ```powershell
 Import-Module .\src\UagOrchestrator\UagOrchestrator.psd1
@@ -231,6 +232,46 @@ invented ones. [`docs/screenshots/README.md`](docs/screenshots/README.md) lists 
 screens worth capturing, with the exact command for each, and
 `scripts/New-Screenshots.ps1` writes the transcripts for the ones that need no lab.
 Captured images are referenced from [`docs/proxmox-guide.md`](docs/proxmox-guide.md).
+
+---
+
+## A desktop interface, for the part that cannot break anything
+
+```powershell
+.\Start-UagGui.ps1
+```
+
+Windows only, and optional: the command line does everything it does and more.
+
+A deployment goes wrong for a small number of reasons, and nearly all of them are
+knowable before anything is created — the storage does not accept snippets, the bridge
+does not exist, the VMID is taken, the image on the node is not the image you think it
+is. Finding those on the command line means reading output. Finding them on screen means
+reading a table.
+
+| Screen | What it shows |
+| --- | --- |
+| Hypervisors | The capability matrix. What is implemented, and by whom. |
+| Image library | Your UAG images, with `vendor verified` separated from `local only`. |
+| Appliances | Load a project's INI files, validate them offline or with preflight, read the resolved plan and every check with its fix. |
+| History | Every recorded run, and the exact list of resources each one created. |
+| Settings | Paths, the Omnissa bundle, and which external tools this machine has. |
+
+**It cannot create an appliance**, and it says so on its own front page rather than
+hiding a disabled button. That is enforced by a test, not by a comment: no file under
+`src/GUI` may call `Invoke-UagDeployment`, `Remove-UagDeployment`, `Invoke-UagSshCommand`
+or anything else that changes a platform. Deployment stays on the command line until a
+real lab run has verified the engine.
+
+To check that it works on a machine without opening a window:
+
+```powershell
+pwsh -STA -File .\Start-UagGui.ps1 -Verify
+```
+
+It builds all five screens, resolves both themes, prints what loaded and exits non-zero
+if anything failed. Details, including the keyboard and accessibility notes, are in
+[docs/gui-guide.md](docs/gui-guide.md).
 
 ---
 
@@ -400,6 +441,7 @@ Get-Help Invoke-UagDeployment -Full
 | [docs/ini-reference.md](docs/ini-reference.md) | Every INI key this tool reads, and which it does not |
 | [docs/proxmox-guide.md](docs/proxmox-guide.md) | Proxmox step by step, including the manual equivalent |
 | [docs/hyperv-vlan-guide.md](docs/hyperv-vlan-guide.md) | Hyper-V VLAN, native vs delegated |
+| [docs/gui-guide.md](docs/gui-guide.md) | The desktop interface: five screens, and what it deliberately cannot do |
 | [docs/lab-validation.md](docs/lab-validation.md) | How to verify a deployment really worked |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms, causes, fixes |
 | [docs/screenshots/README.md](docs/screenshots/README.md) | Which screens to capture, and how |
@@ -415,10 +457,11 @@ Get-Help Invoke-UagDeployment -Full
 .\scripts\Build-Release.ps1
 ```
 
-Produces `dist/UagOrchestrator-<version>.zip` with the module, examples, docs and
-scripts, plus a `SHA256SUMS.txt`. Unzip it anywhere and run `Start-Uag.ps1`; no vendor
-image or vendor script is included, by design. Prebuilt packages are attached to the
-GitHub releases.
+Produces `dist/UagOrchestrator-<version>.zip` with the module, the desktop interface,
+examples, docs, tests and scripts, plus a `SHA256SUMS.txt`. Unzip it anywhere and run
+`Start-Uag.ps1`, or `Start-UagGui.ps1` on Windows; no vendor image or vendor script is
+included, by design. The build refuses to produce a package that contains one.
+Prebuilt packages are attached to the GitHub releases.
 
 ## No workstation? Import on the node
 
@@ -447,12 +490,16 @@ and point the script at it. `--dry-run`, `--check` and `--help` work as you woul
 .\scripts\Invoke-Tests.ps1
 ```
 
-224 Pester tests covering INI parsing and vendor quirks, payload construction, secret
+323 Pester tests covering INI parsing and vendor quirks, payload construction, secret
 redaction, shell-injection safety against a real POSIX shell, provider planning and
 preflight, the full Proxmox deployment sequence against a fake node, Hyper-V VLAN
-ordering, CSV fan-out and cleanup scoping. **Every one of them runs against mocks.** They
-prove the logic; they do not prove the tool works against your hypervisor. That is what
-[docs/lab-validation.md](docs/lab-validation.md) is for.
+ordering, CSV fan-out, cleanup scoping, and the desktop interface. **Every one of them
+runs against mocks.** They prove the logic; they do not prove the tool works against your
+hypervisor. That is what [docs/lab-validation.md](docs/lab-validation.md) is for.
+
+The interface tests build a real window, which WPF will only do in a single-threaded
+apartment, so the runner re-launches itself with `-STA`. On a machine where that cannot
+happen they skip themselves and say so rather than quietly passing.
 
 ---
 
@@ -477,7 +524,11 @@ prove the logic; they do not prove the tool works against your hypervisor. That 
   and the Admin UI answers. Nothing here proves an edge service works.
 - **No secure deletion.** Thin-provisioned storage, snapshots and backups retain data
   after a cleanup.
-- **No GUI yet.** Everything is PowerShell. See [ROADMAP.md](ROADMAP.md).
+- **The desktop interface cannot deploy.** It inspects and validates; creating an
+  appliance stays on the command line until a lab run has verified the engine. It is
+  Windows only, and nothing on it is required to use the tool.
+- **No interface tests against a real platform either.** They build the real screens and
+  drive them with real module output, but the module is reading fixtures, not a node.
 
 ## Contributing
 

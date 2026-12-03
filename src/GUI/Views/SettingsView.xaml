@@ -1,0 +1,151 @@
+<!--
+    Settings.
+
+    Mostly a report: where this tool keeps its data, which Omnissa bundle it uses, and
+    which external tools are present. The only thing it changes is the bundle path, and
+    only for this session - a persistent setting belongs in the INI file, where it is
+    visible and version-controlled, not in a hidden GUI preference.
+
+    The tools table is the same information Install-Prerequisites.ps1 prints, in the
+    place someone looks when a deployment has just told them a tool is missing.
+-->
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <Border Grid.Row="0" Style="{DynamicResource Toolbar}">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                <TextBlock x:Name="ViewTitle" Style="{DynamicResource HeadingText}" />
+                <TextBlock x:Name="ViewLead" Style="{DynamicResource SmallMutedText}" Margin="0,2,0,0" />
+            </StackPanel>
+            <Button x:Name="RefreshButton" Grid.Column="1" Style="{DynamicResource SecondaryButton}"
+                    VerticalAlignment="Center" />
+        </Grid>
+    </Border>
+
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="16">
+        <StackPanel MaxWidth="1000" HorizontalAlignment="Left">
+
+            <!-- ===================== Session ===================== -->
+            <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock x:Name="SessionTitle" Style="{DynamicResource HeadingText}" Margin="0,0,0,12" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="170" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock x:Name="PowerShellLabel" Grid.Row="0" Grid.Column="0"
+                                   Style="{DynamicResource MutedText}" Margin="0,0,0,6" />
+                        <TextBlock x:Name="PowerShellValue" Grid.Row="0" Grid.Column="1"
+                                   Style="{DynamicResource MonoText}" Margin="0,0,0,6" />
+
+                        <TextBlock x:Name="ModuleLabel" Grid.Row="1" Grid.Column="0"
+                                   Style="{DynamicResource MutedText}" Margin="0,0,0,6" />
+                        <TextBlock x:Name="ModuleValue" Grid.Row="1" Grid.Column="1"
+                                   Style="{DynamicResource MonoText}" Margin="0,0,0,6" />
+
+                        <TextBlock x:Name="ThemeLabel" Grid.Row="2" Grid.Column="0"
+                                   Style="{DynamicResource MutedText}" />
+                        <TextBlock x:Name="ThemeValue" Grid.Row="2" Grid.Column="1"
+                                   Style="{DynamicResource MonoText}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- ===================== Paths ===================== -->
+            <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock x:Name="PathsTitle" Style="{DynamicResource HeadingText}" Margin="0,0,0,12" />
+
+                    <TextBlock x:Name="DataRootLabel" Style="{DynamicResource BodyText}"
+                               FontWeight="SemiBold" Margin="0,0,0,3" />
+                    <Grid Margin="0,0,0,3">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="DataRootValue" Grid.Column="0" Style="{DynamicResource MonoText}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button x:Name="OpenDataRootButton" Grid.Column="1"
+                                Style="{DynamicResource SubtleButton}" VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock x:Name="DataRootHint" Style="{DynamicResource SmallMutedText}" Margin="0,0,0,14" />
+
+                    <TextBlock x:Name="LogFileLabel" Style="{DynamicResource BodyText}"
+                               FontWeight="SemiBold" Margin="0,0,0,3" />
+                    <Grid Margin="0,0,0,3">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="LogFileValue" Grid.Column="0" Style="{DynamicResource MonoText}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button x:Name="OpenLogButton" Grid.Column="1"
+                                Style="{DynamicResource SubtleButton}" VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock x:Name="LogFileHint" Style="{DynamicResource SmallMutedText}" Margin="0,0,0,14" />
+
+                    <TextBlock x:Name="CatalogueLabel" Style="{DynamicResource BodyText}"
+                               FontWeight="SemiBold" Margin="0,0,0,3" />
+                    <TextBlock x:Name="CatalogueValue" Style="{DynamicResource MonoText}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- ===================== Omnissa bundle ===================== -->
+            <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock x:Name="BundleTitle" Style="{DynamicResource HeadingText}" Margin="0,0,0,8" />
+                    <TextBlock x:Name="BundleHint" Style="{DynamicResource SmallMutedText}" Margin="0,0,0,12" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="BundleValue" Grid.Column="0" Style="{DynamicResource StateCellText}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button x:Name="BrowseBundleButton" Grid.Column="1"
+                                Style="{DynamicResource SecondaryButton}" VerticalAlignment="Center"
+                                Margin="12,0,0,0" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- ===================== Tools ===================== -->
+            <Border Style="{DynamicResource Card}">
+                <StackPanel>
+                    <TextBlock x:Name="ToolsTitle" Style="{DynamicResource HeadingText}" Margin="0,0,0,12" />
+                    <DataGrid x:Name="ToolGrid" Style="{DynamicResource GridStyle}" RowHeight="30"
+                              MaxHeight="300" AutomationProperties.Name="External tools">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn x:Name="ColTool" Width="170" Binding="{Binding Tool}" />
+                            <DataGridTemplateColumn x:Name="ColToolState" Width="110">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StateText}" Style="{DynamicResource StateCellText}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn x:Name="ColToolNeeded" Width="*" Binding="{Binding Needed}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Grid>

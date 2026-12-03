@@ -1,0 +1,143 @@
+<!--
+    Shell window.
+
+    No x:Class: this is loaded with XamlReader and wired from PowerShell by control name.
+    Every control the shell script touches carries x:Name.
+
+    Layout is a fixed navigation rail plus a content host, with a persistent notice band
+    under the header. The band is not dismissible on purpose: this phase of the interface
+    cannot deploy anything, and an operator who forgets that will go looking for a button
+    that does not exist.
+-->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Name="Shell"
+        Title="UAG Multi-Platform Deployment Orchestrator"
+        Width="1280" Height="820"
+        MinWidth="980" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Surface}"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <Window.Resources>
+        <!--
+            Two merged dictionaries are added at run time by New-UiWindow, in this order:
+              [0] Themes/Palette.<theme>.xaml   swapped live when the theme changes
+              [1] Themes/Controls.xaml          references the palette with DynamicResource
+            Nothing is merged here, so the order is controlled in one place.
+
+            Consequence, and the reason every reference below is DynamicResource rather
+            than StaticResource: this file is parsed BEFORE those dictionaries exist. A
+            StaticResource is resolved at parse time and would fail outright. Do not
+            "tidy" these back to StaticResource.
+        -->
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ============================ Header ============================ -->
+        <Border Grid.Row="0" Background="{DynamicResource SurfaceRaised}"
+                BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1"
+                Padding="20,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock x:Name="HeaderTitle" Style="{DynamicResource TitleText}" />
+                    <TextBlock x:Name="HeaderSubtitle" Style="{DynamicResource SmallMutedText}"
+                               Margin="0,3,0,0" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="VersionText" Style="{DynamicResource SmallMutedText}"
+                               VerticalAlignment="Center" Margin="0,0,14,0" />
+                    <Button x:Name="ThemeButton" Style="{DynamicResource SecondaryButton}"
+                            MinWidth="78" ToolTip="Switch between the light and dark palette" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ===================== Persistent notice band ===================== -->
+        <Border Grid.Row="1" Style="{DynamicResource WarningBanner}"
+                CornerRadius="0" BorderThickness="0,0,0,1" Padding="20,10">
+            <StackPanel>
+                <TextBlock x:Name="PhaseNotice" Style="{DynamicResource BodyText}"
+                           Foreground="{DynamicResource Text}" FontWeight="SemiBold" />
+                <TextBlock x:Name="DisclaimerNotice" Style="{DynamicResource SmallMutedText}"
+                           Margin="0,4,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- ============================ Body ============================ -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="214" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Navigation rail -->
+            <Border Grid.Column="0" Background="{DynamicResource SurfaceRaised}"
+                    BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,12">
+
+                        <TextBlock x:Name="NavSectionPlan" Style="{DynamicResource SmallMutedText}"
+                                   Foreground="{DynamicResource TextFaint}" FontWeight="SemiBold"
+                                   Margin="20,6,20,6" />
+
+                        <RadioButton x:Name="NavHypervisors" Style="{DynamicResource NavButton}"
+                                     GroupName="Nav" IsChecked="True" />
+                        <RadioButton x:Name="NavImageLibrary" Style="{DynamicResource NavButton}"
+                                     GroupName="Nav" />
+                        <RadioButton x:Name="NavAppliances" Style="{DynamicResource NavButton}"
+                                     GroupName="Nav" />
+
+                        <TextBlock x:Name="NavSectionReview" Style="{DynamicResource SmallMutedText}"
+                                   Foreground="{DynamicResource TextFaint}" FontWeight="SemiBold"
+                                   Margin="20,18,20,6" />
+
+                        <RadioButton x:Name="NavHistory" Style="{DynamicResource NavButton}"
+                                     GroupName="Nav" />
+                        <RadioButton x:Name="NavSettings" Style="{DynamicResource NavButton}"
+                                     GroupName="Nav" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- Content host. Views are inserted here by the shell script. -->
+            <ContentControl x:Name="ViewHost" Grid.Column="1" Margin="0" />
+        </Grid>
+
+        <!-- ===================== Busy indicator ===================== -->
+        <!-- Indeterminate by design. The engine reports real stages with task ids and
+             never a percentage, so this interface does not invent one. -->
+        <ProgressBar x:Name="BusyBar" Grid.Row="3" Style="{DynamicResource BusyBar}"
+                     Visibility="Collapsed" />
+
+        <!-- ============================ Status bar ============================ -->
+        <Border Grid.Row="4" Style="{DynamicResource StatusBar}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusText" Grid.Column="0" Style="{DynamicResource SmallMutedText}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="StatusRight" Grid.Column="1" Style="{DynamicResource SmallMutedText}"
+                           VerticalAlignment="Center" Margin="16,0,0,0" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

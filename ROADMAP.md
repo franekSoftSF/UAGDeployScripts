@@ -49,18 +49,36 @@ Reports from other people's labs count for all of the above. See
 - [ ] Import an existing appliance's exported settings back into a vendor-compatible INI,
       so a running deployment can be captured.
 
-## Maybe (v0.6+) — a GUI
+## The desktop interface
 
-- [ ] WPF desktop interface on PowerShell 7 with STA, background runspaces and
-      dispatcher-safe updates, consuming exactly the same public commands as the CLI.
-      Screens: dashboard, projects, appliance grid, templates, image library,
-      hypervisors, vault, certificates, deployment wizard, monitor, history, settings.
-- [ ] Real stage progress with task ids and timestamps. No fabricated percentages.
-- [ ] Light and dark themes, localisation-ready resources, English as the source
+A polished interface over unverified providers would make the project less trustworthy,
+not more. So it is being built in two phases, split by what a screen is allowed to do,
+and the split is enforced by a test rather than by intent: no file under `src/GUI` may
+call a command that changes a platform.
+
+### Phase 1 — done (v0.3.1)
+
+- [x] WPF on PowerShell 7 with STA, background runspaces and dispatcher-safe updates,
+      consuming exactly the same public commands as the command line.
+- [x] Five screens, all read-only or validate-only: hypervisors, image library,
+      appliances (validate, preflight), history, settings.
+- [x] Light and dark themes, localisation-ready resources, English as the source
       language.
+- [x] A self-check (`Start-UagGui.ps1 -Verify`) that builds every screen and resolves
+      both palettes without opening a window, because a WPF resource that does not
+      resolve fails silently.
 
-A GUI comes explicitly **after** verification and secret management. A polished interface
-over unverified providers would make the project less trustworthy, not more.
+### Phase 2 — after a verified lab run
+
+- [ ] Deployment wizard and a monitor with real stage progress, task ids and timestamps.
+      No fabricated percentages.
+- [ ] Deploy and cleanup from the interface, once the engine those buttons would call
+      has been verified against a real platform.
+- [ ] Certificate inspection, the vault, and projects or templates — each after the
+      command-line feature it would front exists.
+
+Phase 2 waits on the same thing everything else waits on: a real lab run. Deployment
+stays on the command line until then.
 
 ## Not planned, and why
 

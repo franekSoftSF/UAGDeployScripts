@@ -35,7 +35,12 @@ function Test-UagConfiguration {
         Do not treat an Untested provider capability as a blocking problem.
 
     .OUTPUTS
-        Uag.ValidationReport per input file.
+        Uag.ValidationReport per input file. Its Plan property carries the resolved
+        provider plan when the platform was contacted, and $null otherwise: with -Local,
+        for a delegated provider, or when the plan could not be resolved. Together with
+        the checks, that makes this a dry run of everything except the cloud-init seed -
+        no appliance password is needed and nothing is uploaded. Use
+        Invoke-UagDeployment -WhatIf for the full dry run, which also builds the seed.
 
     .EXAMPLE
         Test-UagConfiguration -Path .\examples\proxmox-single.ini
@@ -198,6 +203,7 @@ function Test-UagConfiguration {
             }
 
             $preflight = $null
+            $plan = $null
             if ($providerDescriptor) {
                 if ($providerDescriptor.Mode -eq 'Delegated') {
                     $context = New-UagDeploymentContext -Configuration $config -Provider $providerDescriptor `
@@ -214,6 +220,7 @@ function Test-UagConfiguration {
                         foreach ($key in $connect.Keys) { $context.Discovered[$key] = $connect[$key] }
                         $context.Discovered['Discovery'] = & $providerDescriptor.DiscoverCapability $context
                         $context.Discovered['Plan'] = & $providerDescriptor.GetPlan $context
+                        $plan = $context.Discovered['Plan']
                         $preflight = & $providerDescriptor.TestPrerequisite $context
                         foreach ($check in $preflight.Checks) {
                             # The seed is built at deployment time, so a missing seed here is expected.
@@ -243,6 +250,10 @@ function Test-UagConfiguration {
                 Failed     = $failed.Count
                 Warnings   = $warned.Count
                 Valid      = ($failed.Count -eq 0)
+                # The resolved plan, when the platform was contacted. $null with -Local,
+                # for a delegated provider, or when the plan could not be resolved -
+                # so a caller must treat it as optional rather than assume it is there.
+                Plan       = $plan
             }
 
             Write-UagLog -Activity 'validate' -Message "'$label': $($checks.Count) check(s), $($failed.Count) failed, $($warned.Count) warning(s)."

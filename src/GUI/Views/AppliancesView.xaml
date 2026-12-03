@@ -1,0 +1,202 @@
+<!--
+    Appliances: load INI files, validate them, read the resolved plan.
+
+    Multi-select is the DataGrid's own row selection (Extended), not a checkbox column.
+    A checkbox would need two-way binding to a PSCustomObject, which raises no change
+    notification - so "Select all" would tick nothing visibly. Row selection is standard,
+    discoverable with Ctrl and Shift, and has no such trap.
+
+    Nothing on this screen creates an appliance:
+      Validate (offline)      parses and checks locally, contacts nothing
+      Validate + preflight    connects, resolves the plan, reads the node. Changes nothing.
+
+    A full dry run that also builds the cloud-init seed needs the appliance passwords and
+    the Omnissa module, so it stays on the command line until the deploy screen exists.
+    The footer says exactly that, rather than leaving someone hunting for the button.
+-->
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!-- ===================== Toolbar ===================== -->
+    <Border Grid.Row="0" Style="{DynamicResource Toolbar}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock x:Name="ViewTitle" Style="{DynamicResource HeadingText}" />
+                    <TextBlock x:Name="ViewLead" Style="{DynamicResource SmallMutedText}" Margin="0,2,0,0" />
+                </StackPanel>
+                <TextBlock x:Name="SelectionCount" Grid.Column="1" Style="{DynamicResource SmallMutedText}"
+                           VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- Load actions on the left, analysis on the right, so a destructive-looking
+                 "Remove" never sits next to the button an operator reaches for most. -->
+            <Grid Grid.Row="1" Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal">
+                    <Button x:Name="AddFilesButton" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,0" />
+                    <Button x:Name="AddFolderButton" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,0" />
+                    <Button x:Name="RemoveButton" Style="{DynamicResource SubtleButton}" IsEnabled="False" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="SelectAllButton" Style="{DynamicResource SubtleButton}" Margin="0,0,4,0" />
+                    <Button x:Name="SelectNoneButton" Style="{DynamicResource SubtleButton}" Margin="0,0,12,0" />
+                    <Button x:Name="ValidateLocalButton" Style="{DynamicResource SecondaryButton}"
+                            Margin="0,0,8,0" IsEnabled="False" />
+                    <Button x:Name="ValidateFullButton" Style="{DynamicResource PrimaryButton}"
+                            MinWidth="150" IsEnabled="False" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+
+    <!-- ===================== Body ===================== -->
+    <Grid Grid.Row="1" Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="2*" MinHeight="150" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="3*" MinHeight="160" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Appliance list -->
+        <Grid Grid.Row="0">
+            <StackPanel x:Name="EmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        MaxWidth="560" Visibility="Collapsed">
+                <TextBlock x:Name="EmptyTitle" Style="{DynamicResource HeadingText}"
+                           HorizontalAlignment="Center" Margin="0,0,0,8" />
+                <TextBlock x:Name="EmptyMessage" Style="{DynamicResource MutedText}" TextAlignment="Center" />
+            </StackPanel>
+
+            <DataGrid x:Name="ApplianceGrid" Style="{DynamicResource GridStyle}"
+                      SelectionMode="Extended"
+                      AutomationProperties.Name="Appliance definitions">
+                <DataGrid.Columns>
+                    <DataGridTextColumn x:Name="ColFile" Width="2*" Binding="{Binding File}" />
+                    <DataGridTextColumn x:Name="ColAppliance" Width="170" Binding="{Binding Appliance}" />
+                    <DataGridTextColumn x:Name="ColProvider" Width="130" Binding="{Binding Provider}" />
+                    <DataGridTemplateColumn x:Name="ColResult" Width="128">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding ResultText}" Style="{DynamicResource StateCellText}" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn x:Name="ColDetail" Width="3*" Binding="{Binding Summary}" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+
+        <TextBlock x:Name="PreflightNote" Grid.Row="1" Style="{DynamicResource SmallMutedText}"
+                   Margin="2,10,2,12" />
+
+        <!-- Detail: the checks, and the plan that was resolved -->
+        <Grid Grid.Row="2">
+            <TextBlock x:Name="SelectHint" Style="{DynamicResource MutedText}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+            <Grid x:Name="DetailPanel" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="330" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="DetailTitle" Grid.Row="0" Style="{DynamicResource HeadingText}"
+                               Margin="0,0,0,4" />
+                    <TextBlock x:Name="DetailLead" Grid.Row="1" Style="{DynamicResource SmallMutedText}"
+                               Margin="0,0,0,8" />
+                    <DataGrid x:Name="CheckGrid" Grid.Row="2" Style="{DynamicResource GridStyle}"
+                              RowHeight="30" AutomationProperties.Name="Validation checks">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn x:Name="ColCheck" Width="150" Binding="{Binding Check}" />
+                            <DataGridTemplateColumn x:Name="ColCheckState" Width="80">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding State}" Style="{DynamicResource StateCellText}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn x:Name="ColCheckDetail" Width="2*" Binding="{Binding Detail}" />
+                            <!-- The remedy is the column that makes a failure actionable, so it
+                                 gets as much room as the problem itself. -->
+                            <DataGridTextColumn x:Name="ColRemedy" Width="2*" Binding="{Binding Remedy}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+
+                <!-- The resolved plan: what WOULD be built. -->
+                <Border Grid.Column="2" Style="{DynamicResource Card}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="PlanTitle" Grid.Row="0" Style="{DynamicResource HeadingText}"
+                                   Margin="0,0,0,10" />
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <ItemsControl x:Name="PlanList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="110" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding Label}"
+                                                           FontFamily="{DynamicResource UiFont}"
+                                                           FontSize="{DynamicResource FontSizeSmall}"
+                                                           Foreground="{DynamicResource TextMuted}"
+                                                           TextWrapping="Wrap" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Value}"
+                                                           FontFamily="{DynamicResource MonoFont}"
+                                                           FontSize="{DynamicResource FontSizeSmall}"
+                                                           Foreground="{DynamicResource Text}"
+                                                           TextWrapping="Wrap" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock x:Name="PlanEmpty" Style="{DynamicResource SmallMutedText}"
+                                           Visibility="Collapsed" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- What this screen cannot do, said plainly. -->
+        <Border Grid.Row="3" Style="{DynamicResource WarningBanner}" Margin="0,12,0,0">
+            <TextBlock x:Name="ScopeNote" Style="{DynamicResource BodyText}"
+                       Foreground="{DynamicResource Text}" />
+        </Border>
+    </Grid>
+</Grid>

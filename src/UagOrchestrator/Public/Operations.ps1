@@ -123,6 +123,37 @@ function Test-UagHealth {
     }
 }
 
+function Get-UagRecordValue {
+    <#
+    .SYNOPSIS
+        Reads one property of a deserialised JSON record, returning $null when it is absent.
+
+    .DESCRIPTION
+        Not exported, and not a convenience: the module runs under Set-StrictMode 3.0, so
+        reading a property an object does not have throws. State records on disk were
+        written by whatever version of this tool created them, and the shape differs
+        between them - a Hyper-V plan has no 'vmid', a record from an older release may
+        have no 'plan' at all. Reading those fields directly made Get-UagDeploymentState
+        fail on the whole history rather than on one field of one record.
+
+    .PARAMETER InputObject
+        The record, or any member of it. $null is accepted and yields $null.
+
+    .PARAMETER Name
+        Property name, matched as the JSON spells it.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)] [AllowNull()] $InputObject,
+        [Parameter(Mandatory = $true)] [string] $Name
+    )
+
+    if ($null -eq $InputObject) { return $null }
+    $property = $InputObject.PSObject.Properties[$Name]
+    if (-not $property) { return $null }
+    return $property.Value
+}
+
 function Get-UagDeploymentState {
     <#
     .SYNOPSIS
@@ -188,31 +219,45 @@ function Get-UagDeploymentState {
             continue
         }
 
-        if ($JobId -and -not $record.jobId.StartsWith($JobId, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-        if ($Appliance -and $record.appliance -ne $Appliance) { continue }
-        if ($Status -and $record.status -ne $Status) { continue }
+        # Every field goes through Get-UagRecordValue: a record on disk was written by
+        # whatever version created it, and one missing field must not take out the
+        # whole history. See that function for why direct access is not safe here.
+        $recordJobId = [string](Get-UagRecordValue $record 'jobId')
+        $recordStartedAt = Get-UagRecordValue $record 'startedAt'
+        if (-not $recordJobId -or -not $recordStartedAt) {
+            Write-Warning "Skipping state file '$($file.Name)': it has no job id or no start time."
+            continue
+        }
+
+        if ($JobId -and -not $recordJobId.StartsWith($JobId, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($Appliance -and (Get-UagRecordValue $record 'appliance') -ne $Appliance) { continue }
+        if ($Status -and (Get-UagRecordValue $record 'status') -ne $Status) { continue }
+
+        $recordPlan = Get-UagRecordValue $record 'plan'
+        $finishedAt = Get-UagRecordValue $record 'finishedAt'
 
         $out = [pscustomobject]@{
             PSTypeName = 'Uag.DeploymentState'
-            JobId      = $record.jobId
-            Appliance  = $record.appliance
-            Provider   = $record.provider
-            Mode       = $record.mode
-            DryRun     = $record.dryRun
-            Status     = $record.status
-            StartedAt  = [datetime]$record.startedAt
-            FinishedAt = if ($record.finishedAt) { [datetime]$record.finishedAt } else { $null }
-            Target     = $record.target
-            Node       = $record.node
-            Vmid       = if ($record.plan) { $record.plan.vmid } else { $null }
-            SeedSha256 = $record.seedSha256
-            Owned      = $record.owned
-            Error      = $record.error
+            JobId      = $recordJobId
+            Appliance  = Get-UagRecordValue $record 'appliance'
+            Provider   = Get-UagRecordValue $record 'provider'
+            Mode       = Get-UagRecordValue $record 'mode'
+            DryRun     = [bool](Get-UagRecordValue $record 'dryRun')
+            Status     = Get-UagRecordValue $record 'status'
+            StartedAt  = [datetime]$recordStartedAt
+            FinishedAt = if ($finishedAt) { [datetime]$finishedAt } else { $null }
+            Target     = Get-UagRecordValue $record 'target'
+            Node       = Get-UagRecordValue $record 'node'
+            # A Hyper-V plan has a name and no vmid, so this is $null for one by design.
+            Vmid       = Get-UagRecordValue $recordPlan 'vmid'
+            SeedSha256 = Get-UagRecordValue $record 'seedSha256'
+            Owned      = @(Get-UagRecordValue $record 'owned' | Where-Object { $null -ne $_ })
+            Error      = Get-UagRecordValue $record 'error'
             StateFile  = $file.FullName
         }
         if ($Detailed) {
-            $out | Add-Member -NotePropertyName 'Stages' -NotePropertyValue $record.stages
-            $out | Add-Member -NotePropertyName 'Plan' -NotePropertyValue $record.plan
+            $out | Add-Member -NotePropertyName 'Stages' -NotePropertyValue @(Get-UagRecordValue $record 'stages' | Where-Object { $null -ne $_ })
+            $out | Add-Member -NotePropertyName 'Plan' -NotePropertyValue $recordPlan
         }
 
         $out

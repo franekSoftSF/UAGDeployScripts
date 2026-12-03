@@ -1,0 +1,161 @@
+<!--
+    History.
+
+    Binds to Get-UagDeploymentState. Those records are written for every run, including a
+    dry run, and they are redacted: the cloud-init seed appears only as a digest.
+
+    The 'Resources this run created' panel is the one that matters operationally. It is
+    the exact list Remove-UagDeployment acts on, which is why that command cannot touch
+    infrastructure that existed before the run - and showing the list makes that property
+    visible rather than something you have to take on trust.
+
+    Cleanup itself is not offered here. It destroys a VM and its disks, so it stays on
+    the command line in this phase; the footer gives the command with the job id filled
+    in.
+-->
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <Border Grid.Row="0" Style="{DynamicResource Toolbar}">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                <TextBlock x:Name="ViewTitle" Style="{DynamicResource HeadingText}" />
+                <TextBlock x:Name="ViewLead" Style="{DynamicResource SmallMutedText}" Margin="0,2,0,0" />
+            </StackPanel>
+            <Button x:Name="RefreshButton" Grid.Column="1" Style="{DynamicResource SecondaryButton}"
+                    VerticalAlignment="Center" />
+        </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" MinHeight="140" />
+            <RowDefinition Height="12" />
+            <RowDefinition Height="*" MinHeight="200" />
+        </Grid.RowDefinitions>
+
+        <!-- Runs -->
+        <Grid Grid.Row="0">
+            <StackPanel x:Name="EmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        MaxWidth="560" Visibility="Collapsed">
+                <TextBlock x:Name="EmptyTitle" Style="{DynamicResource HeadingText}"
+                           HorizontalAlignment="Center" Margin="0,0,0,8" />
+                <TextBlock x:Name="EmptyMessage" Style="{DynamicResource MutedText}" TextAlignment="Center" />
+            </StackPanel>
+
+            <DataGrid x:Name="RunGrid" Style="{DynamicResource GridStyle}" SelectionMode="Single"
+                      MaxHeight="240" AutomationProperties.Name="Recorded deployment runs">
+                <DataGrid.Columns>
+                    <DataGridTextColumn x:Name="ColStarted" Width="150" Binding="{Binding StartedText}" />
+                    <DataGridTextColumn x:Name="ColAppliance" Width="170" Binding="{Binding Appliance}" />
+                    <DataGridTextColumn x:Name="ColProvider" Width="120" Binding="{Binding Provider}" />
+                    <DataGridTemplateColumn x:Name="ColStatus" Width="150">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding StatusText}" Style="{DynamicResource StateCellText}" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn x:Name="ColVmid" Width="70" Binding="{Binding Vmid}" />
+                    <DataGridTextColumn x:Name="ColTarget" Width="*" Binding="{Binding Target}" />
+                    <DataGridTextColumn x:Name="ColDuration" Width="90" Binding="{Binding DurationText}" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+
+        <!-- Detail -->
+        <Grid Grid.Row="2">
+            <TextBlock x:Name="SelectHint" Style="{DynamicResource MutedText}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+            <Grid x:Name="DetailPanel" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="340" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Stages -->
+                <Grid Grid.Row="0" Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="StagesTitle" Grid.Row="0" Style="{DynamicResource HeadingText}"
+                               Margin="0,0,0,8" />
+                    <DataGrid x:Name="StageGrid" Grid.Row="1" Style="{DynamicResource GridStyle}"
+                              RowHeight="30" AutomationProperties.Name="Stages of the selected run">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn x:Name="ColStage" Width="200" Binding="{Binding stage}" />
+                            <DataGridTemplateColumn x:Name="ColStageStatus" Width="110">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding status}" Style="{DynamicResource StateCellText}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn x:Name="ColTaskId" Width="150" Binding="{Binding taskId}"
+                                                FontFamily="Cascadia Mono, Consolas" />
+                            <DataGridTextColumn x:Name="ColMessage" Width="3*" Binding="{Binding message}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+
+                <!-- What the run created -->
+                <Border Grid.Row="0" Grid.Column="2" Style="{DynamicResource Card}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="OwnedTitle" Grid.Row="0" Style="{DynamicResource HeadingText}"
+                                   Margin="0,0,0,6" />
+                        <TextBlock x:Name="OwnedLead" Grid.Row="1" Style="{DynamicResource SmallMutedText}"
+                                   Margin="0,0,0,10" />
+                        <Grid Grid.Row="2">
+                            <TextBlock x:Name="OwnedEmpty" Style="{DynamicResource MutedText}"
+                                       Visibility="Collapsed" />
+                            <DataGrid x:Name="OwnedGrid" Style="{DynamicResource GridStyle}" RowHeight="28"
+                                      AutomationProperties.Name="Resources created by the selected run">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn x:Name="ColKind" Width="118" Binding="{Binding kind}" />
+                                    <DataGridTextColumn x:Name="ColReference" Width="*" Binding="{Binding reference}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- Cleanup is a command-line operation in this phase, and the command is
+                     given with the job id already filled in. -->
+                <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3"
+                        Style="{DynamicResource WarningBanner}" Margin="0,12,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CleanupHint" Grid.Column="0" Style="{DynamicResource MonoText}"
+                                   Foreground="{DynamicResource Text}" VerticalAlignment="Center" />
+                        <Button x:Name="CopyCleanupButton" Grid.Column="1"
+                                Style="{DynamicResource SubtleButton}" VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Grid>

@@ -4,6 +4,78 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This p
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
 public surface may still change.
 
+## [0.3.1] — 2026-12-03
+
+A desktop interface for the part of the work that cannot break anything. A patch release
+rather than a minor one: the module's command surface is unchanged, and nothing on the
+interface is required to use the tool.
+
+### Added — the desktop interface (Windows, optional)
+
+- **`Start-UagGui.ps1`**, a WPF interface on PowerShell 7, consuming exactly the same
+  public commands as the command line. It moves itself into a single-threaded apartment,
+  which WPF requires and PowerShell 7 does not use by default, so it starts from any
+  prompt. `.\Start-Uag.ps1 -Gui` runs the prerequisite checks first.
+- **Five screens, none of which can change a platform**: hypervisors (the capability
+  matrix), image library (with `vendor verified` separated from `local only`), appliances
+  (validate offline, validate with preflight, every check with its fix, the resolved
+  plan), history (every recorded run and the exact list of resources it created), and
+  settings (paths, the Omnissa bundle, the external tools on this machine).
+- **The read-only promise is a test, not a comment.** `tests/Gui.Tests.ps1` fails if any
+  file under `src/GUI` calls `Invoke-UagDeployment`, `Remove-UagDeployment`,
+  `New-UagProxmoxAppliance`, `New-UagHyperVAppliance`, `Invoke-UagSshCommand` or anything
+  else that changes a platform. Adding a deployment screen means changing that list
+  deliberately.
+- **`Start-UagGui.ps1 -Verify`**: builds every screen, resolves both palettes, prints what
+  loaded and exits non-zero on failure, without opening a window. A WPF resource that
+  does not resolve fails *silently* and leaves the window unstyled, so there has to be
+  something that looks.
+- Light and dark themes, both complete, with a test that compares the two palettes key by
+  key. Every user-visible string lives in `src/GUI/Resources/Strings.en.psd1`, so a
+  translation is a new file and no view changes; `Get-UiString` throws on a missing key
+  rather than rendering the key name.
+- Visible focus ring, `AutomationProperties.Name` on every grid, and no state conveyed by
+  colour alone — the state is spelled out in the cell text.
+- 69 interface tests. They build real windows, so `scripts/Invoke-Tests.ps1` now
+  re-launches itself with `-STA`; where that is impossible they skip themselves and say
+  so rather than quietly passing.
+- [docs/gui-guide.md](docs/gui-guide.md).
+
+### Fixed
+
+- **`Get-UagDeploymentState` failed on a Hyper-V run record.** The module runs under
+  `Set-StrictMode -Version 3.0`, so reading a property an object does not have throws —
+  and a Hyper-V plan record has a name where a Proxmox one has a `vmid`. One absent field
+  in one record took out the whole history rather than that field. Every field now goes
+  through a reader that returns `$null` for an absent property, and a record with no job
+  id or no start time is skipped with a warning instead of stopping the enumeration.
+  `Remove-UagDeployment` reads through the same command and was affected identically.
+- **`Test-UagConfiguration` now returns the resolved plan** on `Uag.ValidationReport`,
+  as `Plan`. It is `$null` with `-Local`, for a delegated provider, or when the plan could
+  not be resolved, so a caller must treat it as optional.
+
+### Changed
+
+- `src/GUI` is a module (`UagGui.psm1`), not a list of files to dot-source. Nearly every
+  handler in the interface is a script block closed with `GetNewClosure()`, because a
+  handler runs long after the function that built it returned — and a closed block
+  resolves names against the scope it was created in. Dot-sourced into somebody else's
+  scope, such as a test block, those handlers failed at click time with
+  `Get-UiTheme is not recognized`: the worst possible moment to find out, and invisible
+  to any test that never clicks. Inside a module they resolve against module scope, so
+  the interface behaves the same whether the launcher or a test is driving it.
+- `scripts/Build-Release.ps1` ships `Start-UagGui.ps1` and recognises `UagGui.psm1` as
+  this project's own, rather than refusing it as a possible vendor module.
+- `scripts/Invoke-Tests.ps1` also runs PSScriptAnalyzer over `Start-UagGui.ps1`.
+
+### Known limitations
+
+- The interface cannot deploy. That waits on the same verified lab run everything else in
+  this project waits on; see [ROADMAP.md](ROADMAP.md).
+- Windows only. The command line works everywhere.
+- Its tests drive the real screens with real module output, but the module is reading
+  fixtures, not a hypervisor.
+
 ## [0.3.0] — 2026-12-01
 
 The release that turns a documented manual procedure into a tool, and adds the two

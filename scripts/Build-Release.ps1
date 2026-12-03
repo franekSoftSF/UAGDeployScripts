@@ -81,6 +81,8 @@ $include = @(
     @{ Source = 'tests';          Required = $true }
     @{ Source = 'legacy';         Required = $false }
     @{ Source = 'Start-Uag.ps1';  Required = $true }
+    # The desktop interface. src/GUI travels inside src; this is its launcher.
+    @{ Source = 'Start-UagGui.ps1'; Required = $true }
     @{ Source = 'README.md';      Required = $true }
     @{ Source = 'SECURITY.md';    Required = $true }
     @{ Source = 'ROADMAP.md';     Required = $true }
@@ -131,8 +133,10 @@ try {
     $violations = @()
     foreach ($rule in $forbidden) {
         foreach ($found in (Get-ChildItem -LiteralPath $packageRoot -Recurse -File -Filter $rule.Pattern)) {
-            # The module's own .psm1 files are ours, not the vendor's.
-            if ($rule.Pattern -eq '*.psm1' -and $found.Name -eq 'UagOrchestrator.psm1') { continue }
+            # This project's own .psm1 files, listed by name rather than by a pattern:
+            # the rule exists to catch a vendor module that somebody left in the working
+            # tree, and a wildcard exemption would catch those too.
+            if ($rule.Pattern -eq '*.psm1' -and $found.Name -in @('UagOrchestrator.psm1', 'UagGui.psm1')) { continue }
             $violations += [pscustomobject]@{
                 Path   = $found.FullName.Substring($packageRoot.Length + 1)
                 Reason = $rule.Reason
@@ -184,6 +188,12 @@ try {
         '  1. Unzip anywhere.'
         '  2. pwsh -File .\Start-Uag.ps1'
         '  3. Follow docs\quickstart.md'
+        ''
+        'Or, on Windows, for the same information on screen:'
+        '     pwsh -File .\Start-UagGui.ps1'
+        'The desktop interface can inspect, validate and dry-run. It cannot deploy; that'
+        'stays on the command line until a real lab run has verified the engine.'
+        'See docs\gui-guide.md.'
         ''
         'Nothing in this release has been verified end to end against a real platform by'
         'an automated test. Use a disposable lab and read docs\lab-validation.md.'

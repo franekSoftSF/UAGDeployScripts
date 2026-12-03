@@ -22,6 +22,9 @@
 .PARAMETER CI
     Write JUnit results to test-results.xml and exit non-zero on any failure.
 
+.PARAMETER NoRelaunch
+    Do not re-launch for STA. The GUI tests are then skipped rather than run.
+
 .EXAMPLE
     .\scripts\Invoke-Tests.ps1
 
@@ -36,7 +39,8 @@ param(
     [string] $Path,
     [switch] $Analyze,
     [switch] $CodeCoverage,
-    [switch] $CI
+    [switch] $CI,
+    [switch] $NoRelaunch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +49,27 @@ $testRoot = Join-Path $repoRoot 'tests'
 
 if ($PSVersionTable.PSEdition -ne 'Core') {
     throw 'The test suite needs PowerShell 7. Windows PowerShell cannot load this module.'
+}
+
+# tests/Gui.Tests.ps1 builds a real window, and WPF needs a single-threaded apartment,
+# which PowerShell 7 does not use by default. STA costs the other tests nothing, so the
+# runner moves itself rather than making the GUI tests a separate command that is easy to
+# forget. Without this they skip themselves and say so.
+if ($IsWindows -and -not $NoRelaunch -and
+    [System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+
+    $pwsh = (Get-Process -Id $PID).Path
+    if (-not $pwsh) { $pwsh = 'pwsh' }
+
+    $arguments = @('-STA', '-NoProfile', '-File', $PSCommandPath, '-NoRelaunch')
+    if ($Path) { $arguments += @('-Path', $Path) }
+    if ($Analyze) { $arguments += '-Analyze' }
+    if ($CodeCoverage) { $arguments += '-CodeCoverage' }
+    if ($CI) { $arguments += '-CI' }
+
+    Write-Host 'Re-running in a single-threaded apartment, which the GUI tests need...' -ForegroundColor DarkGray
+    $process = Start-Process -FilePath $pwsh -ArgumentList $arguments -NoNewWindow -PassThru -Wait
+    exit $process.ExitCode
 }
 
 $pester = Get-Module -ListAvailable -Name Pester |
@@ -146,6 +171,7 @@ if ($Analyze) {
             Invoke-ScriptAnalyzer -Path (Join-Path $repoRoot 'src') -Recurse -Settings $settings
             Invoke-ScriptAnalyzer -Path (Join-Path $repoRoot 'scripts') -Recurse -Settings $settings
             Invoke-ScriptAnalyzer -Path (Join-Path $repoRoot 'Start-Uag.ps1') -Settings $settings
+            Invoke-ScriptAnalyzer -Path (Join-Path $repoRoot 'Start-UagGui.ps1') -Settings $settings
         )
 
         if ($findings.Count -eq 0) {

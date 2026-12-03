@@ -18,16 +18,24 @@
 .PARAMETER SkipChecks
     Import the module without the prerequisite report.
 
+.PARAMETER Gui
+    Open the desktop interface instead of printing the next command. Windows only, and it
+    needs a single-threaded apartment, which Start-UagGui.ps1 arranges for itself.
+
 .EXAMPLE
     .\Start-Uag.ps1
 
 .EXAMPLE
     .\Start-Uag.ps1 -VendorBundle C:\uagdeploy
+
+.EXAMPLE
+    .\Start-Uag.ps1 -Gui
 #>
 [CmdletBinding()]
 param(
     [string] $VendorBundle,
-    [switch] $SkipChecks
+    [switch] $SkipChecks,
+    [switch] $Gui
 )
 
 $ErrorActionPreference = 'Stop'
@@ -171,6 +179,26 @@ $commandCount = @(Get-Command -Module UagOrchestrator).Count
 Write-Host "  Module imported: $commandCount commands available." -ForegroundColor Green
 Write-Host ''
 
+# ---- the desktop interface, if that is what was asked for -----------------
+if ($Gui) {
+    $guiLauncher = Join-Path $repoRoot 'Start-UagGui.ps1'
+    if (-not (Test-Path -LiteralPath $guiLauncher)) {
+        Write-Host "  Could not find '$guiLauncher'." -ForegroundColor Red
+        exit 1
+    }
+    if (-not $IsWindows) {
+        Write-Host '  The desktop interface needs Windows. Everything below works everywhere.' -ForegroundColor Red
+        exit 1
+    }
+
+    Write-Host '  Opening the desktop interface. It can inspect and validate; it cannot deploy.' -ForegroundColor Cyan
+    Write-Host ''
+    # Called rather than re-implemented, so there is one place that knows how to start it
+    # - including moving itself into a single-threaded apartment for WPF.
+    & $guiLauncher
+    exit $LASTEXITCODE
+}
+
 Write-Host '  Providers' -ForegroundColor Cyan
 Get-UagProvider | ForEach-Object {
     $colour = if ($_.Mode -eq 'Native') { 'White' } else { 'DarkGray' }
@@ -190,7 +218,10 @@ Write-Host '         Invoke-UagDeployment -Path .\my-uag.ini -WhatIf' -Foregroun
 Write-Host '    5. Deploy:'
 Write-Host '         Invoke-UagDeployment -Path .\my-uag.ini -Start -Wait' -ForegroundColor White
 Write-Host ''
-Write-Host '  Documentation: docs\quickstart.md, docs\proxmox-guide.md, docs\hyperv-vlan-guide.md'
+Write-Host '  Or, for the same checks on screen:'
+Write-Host '         .\Start-Uag.ps1 -Gui' -ForegroundColor White
+Write-Host ''
+Write-Host '  Documentation: docs\quickstart.md, docs\proxmox-guide.md, docs\hyperv-vlan-guide.md, docs\gui-guide.md'
 Write-Host "  Audit log:     $(Get-UagLogPath)"
 Write-Host ''
 Write-Host '  Help for any command:  Get-Help Invoke-UagDeployment -Full' -ForegroundColor DarkGray

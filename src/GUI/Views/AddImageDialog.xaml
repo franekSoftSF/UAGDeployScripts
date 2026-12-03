@@ -1,0 +1,80 @@
+<!--
+    Add an image to the catalogue.
+
+    Four fields, two of which matter:
+
+      Image file    the path. Nothing is copied; the catalogue points at it where it is.
+      SHA-256       the digest Omnissa published. Optional, and the form says what is
+                    lost without it rather than letting the field look decorative.
+
+    The dialog does not hash the file itself - Register-UagImage does, in the background,
+    because a UAG image is several gigabytes and hashing it on the UI thread would freeze
+    the window for a minute.
+-->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Name="AddImageWindow"
+        Title="Add an image"
+        Width="720" SizeToContent="Height"
+        MinWidth="620"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{DynamicResource Surface}"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+
+    <StackPanel Margin="24">
+
+        <TextBlock x:Name="DialogTitle" Style="{DynamicResource TitleText}" Margin="0,0,0,18" />
+
+        <!-- Image file -->
+        <TextBlock x:Name="PathLabel" Style="{DynamicResource BodyText}" FontWeight="SemiBold"
+                   Margin="0,0,0,5" />
+        <Grid Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="PathBox" Grid.Column="0" Style="{DynamicResource TextBoxStyle}" />
+            <Button x:Name="BrowseButton" Grid.Column="1" Style="{DynamicResource SecondaryButton}"
+                    Margin="8,0,0,0" MinWidth="96" />
+        </Grid>
+
+        <!-- Catalogue name -->
+        <TextBlock x:Name="NameLabel" Style="{DynamicResource BodyText}" FontWeight="SemiBold"
+                   Margin="0,0,0,5" />
+        <TextBox x:Name="NameBox" Style="{DynamicResource TextBoxStyle}" Margin="0,0,0,3" />
+        <TextBlock x:Name="NameHint" Style="{DynamicResource SmallMutedText}" Margin="0,0,0,16" />
+
+        <!-- Release -->
+        <TextBlock x:Name="ReleaseLabel" Style="{DynamicResource BodyText}" FontWeight="SemiBold"
+                   Margin="0,0,0,5" />
+        <TextBox x:Name="ReleaseBox" Style="{DynamicResource TextBoxStyle}" Margin="0,0,0,3" />
+        <TextBlock x:Name="ReleaseHint" Style="{DynamicResource SmallMutedText}" Margin="0,0,0,16" />
+
+        <!-- Vendor digest -->
+        <TextBlock x:Name="DigestLabel" Style="{DynamicResource BodyText}" FontWeight="SemiBold"
+                   Margin="0,0,0,5" />
+        <TextBox x:Name="DigestBox" Style="{DynamicResource TextBoxStyle}"
+                 FontFamily="{DynamicResource MonoFont}" FontSize="{DynamicResource FontSizeSmall}"
+                 Margin="0,0,0,3" />
+        <TextBlock x:Name="DigestHint" Style="{DynamicResource SmallMutedText}" Margin="0,0,0,18" />
+
+        <!-- Live feedback: validation, then progress while hashing. -->
+        <Border x:Name="MessageBorder" Style="{DynamicResource WarningBanner}"
+                Margin="0,0,0,16" Visibility="Collapsed">
+            <TextBlock x:Name="MessageText" Style="{DynamicResource BodyText}"
+                       Foreground="{DynamicResource Text}" />
+        </Border>
+
+        <ProgressBar x:Name="BusyBar" Style="{DynamicResource BusyBar}"
+                     Margin="0,0,0,14" Visibility="Collapsed" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButton}"
+                    Margin="0,0,8,0" IsCancel="True" />
+            <Button x:Name="AddButton" Style="{DynamicResource PrimaryButton}" IsDefault="True" />
+        </StackPanel>
+    </StackPanel>
+</Window>

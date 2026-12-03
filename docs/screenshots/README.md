@@ -6,7 +6,7 @@ README is careful not to make claims like that.
 
 What is here instead:
 
-- this list of the eight screens worth capturing, with the exact command for each;
+- this list of the screens worth capturing, with the exact command for each;
 - `scripts/New-Screenshots.ps1`, which writes real transcripts for the four that need no
   lab at all, straight from your own machine;
 - the file names [proxmox-guide.md](../proxmox-guide.md#screenshots) already references, so
@@ -45,8 +45,27 @@ one to `*.txt` next to this file; capture the terminal as a PNG with the same ba
 | 11 | `11-hyperv-vlan.png` | `Get-VMNetworkAdapterVlan` showing `Access` and the VLAN id the INI asked for | `Get-VM -Name uag-hv-01 \| Get-VMNetworkAdapter \| Get-VMNetworkAdapterVlan \| Format-Table` |
 | 12 | `12-batch-summary.png` | The batch summary: definitions, deployed, failed, skipped | `Invoke-UagBatchDeployment -Path .\generated -Mode Parallel -MaxConcurrency 2 -Start` |
 
+### The desktop interface
+
+No lab is needed for any of these: the interface is read-only, every screen is reachable
+on a plain workstation, and four of the five show something real with no node at all.
+Start it with `.\Start-UagGui.ps1`, maximise the window, and capture the content area.
+
+| # | File | Screen | What to have on screen |
+| --- | --- | --- | --- |
+| 13 | `13-gui-hypervisors.png` | Hypervisors | Proxmox selected, so the capability list shows the mix of `Implemented`, `Untested` and `NotSupported` that the legend explains |
+| 14 | `14-gui-appliances.png` | Appliances | The `examples` folder loaded and validated offline, with one row selected so its checks and resolved plan are visible |
+| 15 | `15-gui-image-library.png` | Image library | At least one catalogued image. Needs a UAG image on disk, not a lab |
+| 16 | `16-gui-history.png` | History | A run selected, with its stages and the `Resources this run created` panel. Needs one real or dry run first |
+| 17 | `17-gui-settings.png` | Settings | The tools table and the bundle state |
+
+Capture 13 and 14 in the dark theme and one of the others in the light theme, so the
+documentation shows both. Everything in 13, 14 and 17 is read from your own machine, so
+apply the redaction checklist below to 14 (file paths), 15 (image paths) and 16 (node
+names and VMIDs) exactly as you would to a terminal capture.
+
 Numbers 01–08 are the set the Proxmox guide links to. 09–12 are extras for the README and
-the Hyper-V guide.
+the Hyper-V guide. 13–17 are for [gui-guide.md](../gui-guide.md).
 
 ---
 

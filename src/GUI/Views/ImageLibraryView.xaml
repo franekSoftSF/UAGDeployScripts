@@ -1,0 +1,96 @@
+<!--
+    Image library.
+
+    Binds to Register-UagImage / Get-UagImage / Remove-UagImage. The catalogue holds a
+    path and a digest; no image is ever copied, moved or redistributed by this screen.
+
+    The Digest column is the point of the whole screen: it distinguishes a digest
+    published by Omnissa from one this tool computed itself, because only the first
+    proves anything about where the file came from.
+-->
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!-- ===================== Toolbar ===================== -->
+    <Border Grid.Row="0" Style="{DynamicResource Toolbar}">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                <TextBlock x:Name="ViewTitle" Style="{DynamicResource HeadingText}" />
+                <TextBlock x:Name="ViewLead" Style="{DynamicResource SmallMutedText}" Margin="0,2,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="AddButton" Style="{DynamicResource PrimaryButton}" Margin="0,0,8,0" />
+                <Button x:Name="VerifyButton" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,0" />
+                <Button x:Name="ForgetButton" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,0"
+                        IsEnabled="False" />
+                <Button x:Name="RefreshButton" Style="{DynamicResource SecondaryButton}" />
+            </StackPanel>
+        </Grid>
+    </Border>
+
+    <!-- ===================== Body ===================== -->
+    <Grid Grid.Row="1" Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Standing caveat about locally calculated digests. -->
+        <Border Grid.Row="0" Style="{DynamicResource WarningBanner}" Margin="0,0,0,12">
+            <TextBlock x:Name="LocalWarning" Style="{DynamicResource BodyText}"
+                       Foreground="{DynamicResource Text}" />
+        </Border>
+
+        <Grid Grid.Row="1">
+            <!-- Empty state. An empty grid with no explanation is the most common way a
+                 working tool looks broken. -->
+            <StackPanel x:Name="EmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        MaxWidth="560" Visibility="Collapsed">
+                <TextBlock x:Name="EmptyTitle" Style="{DynamicResource HeadingText}"
+                           HorizontalAlignment="Center" Margin="0,0,0,8" />
+                <TextBlock x:Name="EmptyMessage" Style="{DynamicResource MutedText}"
+                           TextAlignment="Center" />
+            </StackPanel>
+
+            <DataGrid x:Name="ImageGrid" Style="{DynamicResource GridStyle}"
+                      SelectionMode="Single" AutomationProperties.Name="Catalogued UAG images">
+                <DataGrid.Columns>
+                    <DataGridTextColumn x:Name="ColName" Width="2*" Binding="{Binding Name}" />
+                    <DataGridTextColumn x:Name="ColRelease" Width="90" Binding="{Binding Release}" />
+                    <DataGridTextColumn x:Name="ColFormat" Width="80" Binding="{Binding Format}" />
+                    <DataGridTextColumn x:Name="ColSize" Width="86" Binding="{Binding SizeText}" />
+                    <DataGridTextColumn x:Name="ColPlatform" Width="190" Binding="{Binding PlatformText}" />
+
+                    <!-- Digest provenance, as a word plus a colour. -->
+                    <DataGridTemplateColumn x:Name="ColVerified" Width="124">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding DigestText}" Style="{DynamicResource StateCellText}" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Whether the file is still where the catalogue says, and unchanged. -->
+                    <DataGridTemplateColumn x:Name="ColPresent" Width="96">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding PresentText}" Style="{DynamicResource StateCellText}" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <DataGridTextColumn x:Name="ColPath" Width="3*" Binding="{Binding Path}" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+    </Grid>
+</Grid>
