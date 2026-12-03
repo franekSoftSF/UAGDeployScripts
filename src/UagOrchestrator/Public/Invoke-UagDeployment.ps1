@@ -181,6 +181,24 @@ function Invoke-UagDeployment {
 
         # ----------------------------------------------------- credentials
         $seedSupplied = [bool]$Seed
+
+        # A [Secrets] reference is resolved before the prompt, so an operator who put one
+        # in the file is not asked for the password anyway. An explicitly passed
+        # SecureString still wins: overriding the file for one run should not mean
+        # editing it. Nothing is resolved when the caller supplied a finished seed,
+        # because the passwords are already inside it.
+        if (-not $seedSupplied) {
+            $resolvedSecrets = Resolve-UagApplianceSecret -Configuration $config `
+                -RootPassword $RootPassword -AdminPassword $AdminPassword
+            $RootPassword = $resolvedSecrets.RootPassword
+            $AdminPassword = $resolvedSecrets.AdminPassword
+            if ($resolvedSecrets.FromVault.Count -gt 0) {
+                Write-Host "Resolved $($resolvedSecrets.FromVault -join ' and ') from the open vault." -ForegroundColor DarkGray
+                Write-UagLog -Activity 'secret:apply' `
+                    -Message "'$appliance': $($resolvedSecrets.FromVault -join ', ') came from the vault."
+            }
+        }
+
         if (-not $RootPassword -and -not $seedSupplied) {
             $RootPassword = Read-Host "Appliance root password for '$appliance'" -AsSecureString
             if ($RootPassword.Length -eq 0) { throw 'A root password is required: the UAG cloud-init payload always carries rootPassword.' }

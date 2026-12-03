@@ -206,6 +206,23 @@ function Invoke-UagProcess {
 
     .PARAMETER StandardInput
         Optional text piped to the process's stdin.
+
+    .PARAMETER SecureStandardInput
+        A secret piped to the process's stdin, followed by a newline. Use this rather
+        than -StandardInput for anything secret: the value is marshalled to unmanaged
+        memory, copied into a char array, written, and both are cleared immediately.
+        A .NET string cannot be cleared, so a secret passed as -StandardInput stays in
+        the managed heap until the garbage collector happens to reuse the page.
+
+        This is the only way a secret should ever reach a child process. An argument
+        would be visible in the process table to every account on the machine; see
+        SECURITY.md, 'No passwords on command lines, ever'.
+
+    .PARAMETER ExecutableHint
+        What to tell the user to install when the executable cannot be found.
+
+    .LINK
+        ConvertTo-UagShellArgument
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -213,7 +230,9 @@ function Invoke-UagProcess {
         [Parameter(Mandatory = $true)] [string] $FilePath,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [string[]] $ArgumentList,
         [int] $TimeoutSeconds = 120,
-        [string] $StandardInput
+        [string] $StandardInput,
+        [System.Security.SecureString] $SecureStandardInput,
+        [string] $ExecutableHint
     )
 
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
@@ -232,7 +251,8 @@ function Invoke-UagProcess {
         if (-not $proc.Start()) { throw "Failed to start '$FilePath'." }
     }
     catch [System.ComponentModel.Win32Exception] {
-        throw "Could not run '$FilePath'. Is the OpenSSH client installed and on PATH? Original error: $($_.Exception.Message)"
+        $hint = if ($ExecutableHint) { $ExecutableHint } else { "Is it installed and on PATH?" }
+        throw "Could not run '$FilePath'. $hint Original error: $($_.Exception.Message)"
     }
 
     $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
@@ -241,6 +261,33 @@ function Invoke-UagProcess {
     if ($PSBoundParameters.ContainsKey('StandardInput') -and $null -ne $StandardInput) {
         $proc.StandardInput.Write($StandardInput)
     }
+
+    if ($SecureStandardInput) {
+        # Marshalled, copied, written, cleared. Deliberately never a [string]: converting
+        # a SecureString to one puts the secret in the managed heap where nothing can
+        # erase it. This is not perfect - the stream has its own buffer - but it is the
+        # difference between a value that is cleared at once and one that is not cleared
+        # at all. SECURITY.md says plainly that memory hygiene is not guaranteed.
+        $pointer = [System.IntPtr]::Zero
+        $characters = $null
+        try {
+            $pointer = [System.Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($SecureStandardInput)
+            $characters = [char[]]::new($SecureStandardInput.Length)
+            for ($i = 0; $i -lt $SecureStandardInput.Length; $i++) {
+                $characters[$i] = [System.Runtime.InteropServices.Marshal]::ReadInt16($pointer, $i * 2)
+            }
+            $proc.StandardInput.Write($characters, 0, $characters.Length)
+            $proc.StandardInput.Write("`n")
+            $proc.StandardInput.Flush()
+        }
+        finally {
+            if ($null -ne $characters) { [System.Array]::Clear($characters, 0, $characters.Length) }
+            if ($pointer -ne [System.IntPtr]::Zero) {
+                [System.Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($pointer)
+            }
+        }
+    }
+
     $proc.StandardInput.Close()
 
     $timedOut = $false
@@ -362,7 +409,8 @@ function Invoke-UagSshCommand {
     $sshArgs.Add($remote)
 
     Write-UagLog -Activity 'ssh:exec' -Level Trace -Message "$($Target.Destination): $display"
-    $result = Invoke-UagProcess -FilePath 'ssh' -ArgumentList $sshArgs.ToArray() -TimeoutSeconds $timeout
+    $result = Invoke-UagProcess -FilePath 'ssh' -ArgumentList $sshArgs.ToArray() -TimeoutSeconds $timeout `
+        -ExecutableHint 'Is the OpenSSH client installed and on PATH? On Windows: Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0'
 
     $sshResult = [pscustomobject]@{
         PSTypeName = 'Uag.SshResult'
@@ -473,7 +521,8 @@ function Register-UagHostKey {
         Protect-UagDirectory -Path $sshDir
     }
 
-    $scan = Invoke-UagProcess -FilePath 'ssh-keyscan' -ArgumentList @('-p', [string]$Port, '-T', '10', $HostName) -TimeoutSeconds 30
+    $scan = Invoke-UagProcess -FilePath 'ssh-keyscan' -ArgumentList @('-p', [string]$Port, '-T', '10', $HostName) -TimeoutSeconds 30 `
+        -ExecutableHint 'Is the OpenSSH client installed and on PATH? On Windows: Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0'
     $keys = @($scan.StdOut -split "`r?`n" | Where-Object { $_ -and -not $_.StartsWith('#') })
     if ($keys.Count -eq 0) {
         throw "ssh-keyscan returned no host key for ${HostName}:${Port}. Check connectivity and that sshd is reachable. stderr: $($scan.StdErr.Trim())"
@@ -482,7 +531,8 @@ function Register-UagHostKey {
     $temp = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "uag-hostkey-$([guid]::NewGuid().ToString('N')).pub")
     try {
         [System.IO.File]::WriteAllLines($temp, $keys, [System.Text.UTF8Encoding]::new($false))
-        $fp = Invoke-UagProcess -FilePath 'ssh-keygen' -ArgumentList @('-lf', $temp) -TimeoutSeconds 30
+        $fp = Invoke-UagProcess -FilePath 'ssh-keygen' -ArgumentList @('-lf', $temp) -TimeoutSeconds 30 `
+            -ExecutableHint 'Is the OpenSSH client installed and on PATH? On Windows: Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0'
         $fingerprints = @($fp.StdOut -split "`r?`n" | Where-Object { $_ })
 
         Write-Host ''
@@ -607,7 +657,8 @@ function Copy-UagFileToTarget {
     $scpArgs.Add("$($Target.Destination):$staging")
 
     Write-UagLog -Activity 'scp:exec' -Message "Uploading '$([System.IO.Path]::GetFileName($local))' ($size bytes) to $($Target.Destination):$Destination"
-    $copy = Invoke-UagProcess -FilePath 'scp' -ArgumentList $scpArgs.ToArray() -TimeoutSeconds $timeout
+    $copy = Invoke-UagProcess -FilePath 'scp' -ArgumentList $scpArgs.ToArray() -TimeoutSeconds $timeout `
+        -ExecutableHint 'Is the OpenSSH client installed and on PATH? On Windows: Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0'
 
     if ($copy.ExitCode -ne 0) {
         $null = Invoke-UagSshCommand -Target $Target -Mutating -AllowFailure -Argument @('rm', '-f', $staging)

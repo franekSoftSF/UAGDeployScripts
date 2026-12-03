@@ -130,3 +130,63 @@ function Test-UagSecretKeyName {
     )
     return [bool]($Name -match (Get-UagSecretKeyPattern))
 }
+
+function Test-UagSecretValue {
+    <#
+    .SYNOPSIS
+        True when this setting actually holds a secret, as opposed to merely being named
+        like one.
+
+    .DESCRIPTION
+        Test-UagSecretKeyName asks about the name alone, which is the right question when
+        all you have is a name: a log line, a CSV header, a redaction pass over free text.
+
+        When the value is in hand there is a second question worth asking, because
+        'rootPassword=keepass:UAG Lab/uag-edge-01' is not a password. It is a pointer to
+        one, and treating it as secret has real costs: Export-UagIni would drop it from
+        every generated file, Get-UagEffectiveConfiguration would print ***REDACTED***
+        where the operator needs to read the reference, and a CSV of per-appliance
+        references - the thing that makes a ten-appliance batch stop sharing one password
+        - would be refused outright.
+
+        The asymmetry is deliberate and safe in the direction that matters. An unknown
+        value under a secret-looking name is treated as a secret; only a value that
+        parses as a reference is exempt, and a reference by construction contains no
+        secret material.
+
+    .PARAMETER Name
+        The setting name.
+
+    .PARAMETER Value
+        The setting value.
+
+    .EXAMPLE
+        Test-UagSecretValue -Name rootPassword -Value 'hunter2'                   # true
+    .EXAMPLE
+        Test-UagSecretValue -Name rootPassword -Value 'keepass:Lab/uag-edge-01'   # false
+
+    .LINK
+        Test-UagSecretKeyName
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)] [string] $Name,
+        [Parameter(Mandatory = $true)] [AllowEmptyString()] [AllowNull()] [string] $Value
+    )
+
+    if (-not (Test-UagSecretKeyName -Name $Name)) { return $false }
+    if (-not (Test-UagSecretReferenceSyntax -Value $Value)) { return $true }
+
+    # Shape is not enough here, because the consequence of being wrong is writing a
+    # password to a file. A password of the form 'Passw0rd:something' is reference-shaped
+    # and is not a reference, so the scheme must name a provider that actually exists.
+    #
+    # Deliberately stricter than Get-UagSecretReference, which reports an unknown scheme
+    # as a reference so that validation can say 'unknown secret provider' rather than
+    # the much less useful 'not a reference'. Being strict there would cost a good error
+    # message; being loose here would cost a secret.
+    $scheme = $Value.Substring(0, $Value.IndexOf(':')).ToLowerInvariant()
+    if ($script:UagSecretProviders.Contains($scheme)) { return $false }
+    return $true
+}

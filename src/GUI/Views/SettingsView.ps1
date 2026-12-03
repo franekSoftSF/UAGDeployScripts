@@ -46,6 +46,19 @@ function Get-UagToolRow {
         }
     }
 
+    # The secret vaults, asked of the module rather than probed here, so this screen and
+    # Get-UagSecretProvider can never disagree about what is installed.
+    foreach ($provider in (Get-UagSecretProvider)) {
+        [pscustomobject]@{
+            Tool      = "vault: $($provider.Name)"
+            StateText = if ($provider.Available) { Get-UiString 'Settings.ToolPresent' } else { Get-UiString 'Settings.ToolMissing' }
+            # Amber, never red: a vault is needed only when an INI declares a
+            # [Secrets] reference, and most do not.
+            State     = if ($provider.Available) { 'Pass' } else { 'Warn' }
+            Needed    = if ($provider.Available) { $provider.Detail } else { "[Secrets] references: $($provider.Detail)" }
+        }
+    }
+
     # The Hyper-V module and Windows PowerShell 5.1, which are a module and a path rather
     # than something on PATH.
     if ($IsWindows) {

@@ -235,6 +235,48 @@ Captured images are referenced from [`docs/proxmox-guide.md`](docs/proxmox-guide
 
 ---
 
+## Ten appliances, ten passwords
+
+A ten-appliance batch has to get ten root passwords from somewhere. Before this there
+were two options: type the same password ten times, or use one password for all ten.
+Everyone picks the second, so "passwords are supplied at deployment time" quietly meant
+one shared password across an estate of security appliances.
+
+An INI file may now hold a **reference**. It still may not hold a password.
+
+```ini
+[Secrets]
+vault         = C:\lab\uag-lab.kdbx
+rootPassword  = keepass:UAG Lab/uag-edge-01
+adminPassword = keepass:UAG Lab/uag-edge-01#AdminPassword
+```
+
+```powershell
+Unlock-UagSecretVault -Path .\uag-lab.kdbx     # prompts once
+Invoke-UagBatchDeployment -Path .\generated -Mode Parallel -MaxConcurrency 3 -Start -Wait
+Lock-UagSecretVault
+```
+
+The batch asks for nothing and every appliance gets its own password. A CSV may carry a
+column of references, which is how the generated files get them.
+
+A reference is not a secret, so it is committed, diffed and reviewed like any other
+setting — and `[Secrets]` is this project's own section, which no Omnissa script reads.
+Anything in it that is not shaped like a reference **fails validation**, and the error
+does not repeat the value it is complaining about.
+
+Two vaults are supported: KDBX through `keepassxc-cli`, and
+`Microsoft.PowerShell.SecretManagement`, which brings Azure Key Vault, HashiCorp Vault
+and the rest with it. Both are `Untested` in this project's sense: covered by tests,
+never yet used for a real deployment.
+
+No secret is ever a process argument. The master password reaches `keepassxc-cli` on
+stdin, marshalled to unmanaged memory and cleared straight after. `Get-UagSecret` returns
+a `SecureString` and has no plain-text switch. Details and the honest limits are in
+[docs/secrets-guide.md](docs/secrets-guide.md).
+
+---
+
 ## A desktop interface, for the part that cannot break anything
 
 ```powershell
@@ -417,6 +459,12 @@ rather than pretending otherwise. `-SkipSucceeded` resumes an interrupted batch.
 | `Invoke-UagDeployment` | Deploy one appliance, end to end |
 | `Invoke-UagBatchDeployment` | Deploy many, sequential or bounded parallel |
 | `Import-UagApplianceCsv` | Generate one INI per CSV row from a template |
+| `Get-UagSecretProvider` | Which secret vaults this build can read, and whether the tool is here |
+| `Unlock-UagSecretVault` / `Lock-UagSecretVault` / `Get-UagSecretVault` | Open one vault for the session, close it, report it |
+| `Get-UagSecret` | Resolve one reference to a SecureString. No plain-text switch, by design |
+| `Get-UagSecretEntry` | What is in the vault, names only, never a value |
+| `Get-UagSecretReference` / `Test-UagSecretReference` | The references an INI declares, and whether they resolve |
+| `Export-UagSecretAttachment` | Write a PFX or PEM from the vault into the restricted directory |
 | `Test-UagHealth` | VM state, guest agent, Admin UI TLS, what is still unverified |
 | `Get-UagDeploymentState` | Redacted history of every run, for retry and reconciliation |
 | `Remove-UagDeployment` | Remove exactly what one job created, nothing else |
@@ -442,6 +490,7 @@ Get-Help Invoke-UagDeployment -Full
 | [docs/proxmox-guide.md](docs/proxmox-guide.md) | Proxmox step by step, including the manual equivalent |
 | [docs/hyperv-vlan-guide.md](docs/hyperv-vlan-guide.md) | Hyper-V VLAN, native vs delegated |
 | [docs/gui-guide.md](docs/gui-guide.md) | The desktop interface: five screens, and what it deliberately cannot do |
+| [docs/secrets-guide.md](docs/secrets-guide.md) | Vault references instead of passwords, and why an INI may hold one but not the other |
 | [docs/lab-validation.md](docs/lab-validation.md) | How to verify a deployment really worked |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms, causes, fixes |
 | [docs/screenshots/README.md](docs/screenshots/README.md) | Which screens to capture, and how |
@@ -490,16 +539,18 @@ and point the script at it. `--dry-run`, `--check` and `--help` work as you woul
 .\scripts\Invoke-Tests.ps1
 ```
 
-323 Pester tests covering INI parsing and vendor quirks, payload construction, secret
-redaction, shell-injection safety against a real POSIX shell, provider planning and
-preflight, the full Proxmox deployment sequence against a fake node, Hyper-V VLAN
-ordering, CSV fan-out, cleanup scoping, and the desktop interface. **Every one of them
+394 Pester tests covering INI parsing and vendor quirks, payload construction, secret
+redaction and vault references, shell-injection safety against a real POSIX shell,
+provider planning and preflight, the full Proxmox deployment sequence against a fake
+node, Hyper-V VLAN ordering, CSV fan-out, cleanup scoping, and the desktop interface. **Every one of them
 runs against mocks.** They prove the logic; they do not prove the tool works against your
 hypervisor. That is what [docs/lab-validation.md](docs/lab-validation.md) is for.
 
 The interface tests build a real window, which WPF will only do in a single-threaded
-apartment, so the runner re-launches itself with `-STA`. On a machine where that cannot
-happen they skip themselves and say so rather than quietly passing.
+apartment, so the runner re-launches itself with `-STA`. The KeePass tests build a
+throwaway KDBX vault with `keepassxc-cli` and delete it afterwards; they never open a
+vault they did not create. Where either tool is missing, those tests skip themselves and
+say so rather than quietly passing.
 
 ---
 

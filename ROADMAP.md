@@ -23,19 +23,35 @@ The most valuable work here is not new code.
 Reports from other people's labs count for all of the above. See
 [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/lab-validation.md](docs/lab-validation.md).
 
-## Next (v0.4) — secret management
+## Secret management
 
-- [ ] **KeePass (KDBX) secret provider.** A provider interface — `Unlock`, `Lock`,
-      `ResolveSecret`, `ResolveAttachment`, `ListEntries` — so an INI holds a *reference*
-      such as `rootPassword=keepass://<entry uuid>` rather than a value, and the vault is
-      opened once per run. Needs a licence-compatible KeePassLib build, which is the open
-      question. PFX attachments and a separately held PFX password are part of it.
+### Done (v0.4.0)
+
+- [x] **A secret-provider interface** — `TestAvailable`, `Unlock`, `ResolveSecret`,
+      `ResolveAttachment`, `ListEntries`, `Lock` — so an INI holds a *reference* such as
+      `rootPassword=keepass:UAG Lab/uag-edge-01` rather than a value, and the vault is
+      opened once per run instead of once per appliance.
+- [x] **KeePass (KDBX)** through `keepassxc-cli`. The licensing question that made this
+      an open item is answered by not linking anything: KeePassLib is GPL-2.0, and KDBX4
+      would also have meant hand-written Argon2 and ChaCha20. Shelling out to the binary
+      the KeePassXC project maintains avoids both.
+- [x] **`Microsoft.PowerShell.SecretManagement`** as the second provider, which brings
+      Azure Key Vault, HashiCorp Vault, 1Password and SecretStore with it.
+- [x] PFX and PEM attachments, exported into the restricted directory and the caller's to
+      delete.
+- [x] Per-appliance references through a CSV column, so a batch of ten stops sharing one
+      password — which was the actual reason to build any of this.
+
+### Still to do
+
 - [ ] Certificate inspection without exposing private keys: expiry, chain, key match and
       intended usage, reported before deployment rather than discovered after it.
 - [ ] Non-interactive unlock as a separate, explicitly configured mechanism. Interactive
       stays the default; an unattended run has to be a deliberate decision.
-- [ ] `Microsoft.PowerShell.SecretManagement` as an alternative provider, which brings
-      Azure Key Vault and the rest for free.
+- [ ] A vault screen in the desktop interface, which waits on Phase 2 like everything
+      else there.
+- [ ] A real lab run. Both providers are `Untested`: covered by tests, never yet used to
+      deploy anything.
 
 ## Later (v0.5) — scale and reporting
 

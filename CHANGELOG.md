@@ -4,6 +4,153 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This p
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
 public surface may still change.
 
+## [0.4.0] — 2026-12-04
+
+Secret references. An INI file may now say *where* a password lives; it still may not say
+what it is.
+
+### Why
+
+A ten-appliance batch has to get ten root passwords from somewhere, and before this there
+were two options: type the same password ten times, or use one password for all ten.
+Everyone picks the second. So "appliance passwords are supplied at deployment time"
+quietly meant one shared password across an estate of security appliances — worse than
+the problem the rule was protecting against.
+
+### Added — the `[Secrets]` section
+
+- **References instead of passwords.** `rootPassword=keepass:UAG Lab/uag-edge-01` names
+  where a secret lives and contains none of it, so the file can be committed, diffed and
+  reviewed like any other setting. `[Secrets]` is this project's own section — no Omnissa
+  script reads it, so a reference can never reach the vendor module as if it were a
+  password.
+- **The grammar is `<provider>:<identifier>[#<attribute>]`**, with the provider in the
+  reference rather than implied by configuration, so a reference means the same thing
+  wherever it is written down. The leading slash KeePassXC shows in its own interface is
+  accepted, because accepting the form people copy is kinder than being right about it.
+- **A literal in `[Secrets]` fails validation** rather than working quietly, and the
+  error never repeats the value it is complaining about: an error message gets copied
+  into transcripts and bug reports, and naming the key is enough to fix it.
+- **Per-appliance references through a CSV column**, which is the point of the whole
+  feature:
+
+      name,        Proxmox.vmid, Secrets.rootPassword
+      uag-edge-01, 9401,         keepass:UAG Lab/uag-edge-01
+      uag-edge-02, 9402,         keepass:UAG Lab/uag-edge-02
+
+  `Unlock-UagSecretVault` once, then a ten-appliance batch asks for nothing and every
+  appliance gets its own password.
+- Examples: `examples/proxmox-vault.ini` and `examples/batch/appliances-vault.csv`.
+
+### Added — two providers
+
+- **`keepass`**, through `keepassxc-cli`. Entries by path, named attributes, file
+  attachments, key files, and YubiKey slots (Untested).
+- **`secretmanagement`**, through `Microsoft.PowerShell.SecretManagement` — an
+  abstraction over vaults rather than a vault, so one provider covers Azure Key Vault,
+  HashiCorp Vault, 1Password, SecretStore and anything else with an extension. It unlocks
+  its own vaults, so this project holds no key for it, and `-MasterPassword` is refused
+  rather than ignored.
+
+  Both are `Untested` in this project's sense: covered by tests, never yet used to supply
+  a secret for a real deployment. Unlocking warns about it once.
+
+- **Not a library, and the reason is on the record.** Reading KDBX directly would mean
+  linking KeePassLib, which is GPL-2.0 — a licensing decision for whoever owns this
+  project, not a side effect of adding a feature — and implementing Argon2 and ChaCha20,
+  neither of which is in the .NET base class library. The correct amount of hand-written
+  cryptography in a deployment tool is none.
+
+### Added — commands
+
+`Get-UagSecretProvider`, `Unlock-UagSecretVault`, `Lock-UagSecretVault`,
+`Get-UagSecretVault`, `Get-UagSecret`, `Get-UagSecretEntry`, `Get-UagSecretReference`,
+`Test-UagSecretReference`, `Export-UagSecretAttachment`.
+
+`Get-UagSecret` returns a `SecureString` and has no `-AsPlainText` switch. A command that
+prints an appliance root password to a console, and from there into a scrollback buffer
+and a screenshot, has no business existing in a deployment tool.
+
+`Test-UagSecretReference` answers the question worth asking before a batch — will all ten
+references resolve? — and reports a length, never a value. A four-character result where
+twenty was expected means the reference points at the wrong field; length alone does not
+meaningfully narrow a password.
+
+### Changed — the secret rule is now about the value, not the name
+
+`Test-UagSecretKeyName` asks about a name, which is the right question for a log line or
+a CSV header. With the value in hand there is a second question, because
+`rootPassword=keepass:UAG Lab/uag-edge-01` is not a password. The new
+`Test-UagSecretValue` answers it, and three behaviours follow:
+
+- `Export-UagIni` writes a reference through instead of dropping it. Dropping it would
+  have silently broken every file generated from a template.
+- `Get-UagEffectiveConfiguration` shows a reference instead of `***REDACTED***`, where
+  reading it is the whole point.
+- `Import-UagApplianceCsv` accepts a column of references, and still refuses one literal
+  among them — by column and row, without quoting the value.
+
+The exemption applies only when the scheme names a **registered provider**. A password of
+the form `Passw0rd:letmein` is reference-shaped and is not a reference; exempting it on
+shape alone would have written it to every generated file.
+
+### Changed
+
+- `Invoke-UagProcess` gained `-SecureStandardInput`: a secret marshalled to unmanaged
+  memory, copied into a `char[]`, written to the child's stdin and both cleared at once.
+  A `[string]` cannot be cleared, and an argument is visible in the process table to
+  every account on the machine. Its "is OpenSSH installed?" error is now per-caller
+  (`-ExecutableHint`), since it no longer only launches `ssh`.
+- `Invoke-UagBatchDeployment` parses each definition once and carries it, resolves
+  secrets per appliance rather than passing one batch-wide pair, and prompts only for the
+  appliances that have no reference — not at all when every appliance has one.
+- A delegated provider in a **parallel** wave is now refused with an explanation instead
+  of prompting into a void: a parallel runspace re-imports the module, has no unlocked
+  vault and no console. Native appliances are unaffected, because their passwords are
+  already inside the seed built in the parent.
+- The desktop Settings screen and `scripts/Install-Prerequisites.ps1` both report vault
+  availability by asking `Get-UagSecretProvider`, so neither can disagree with the module
+  about where `keepassxc-cli` lives.
+
+### Fixed
+
+- **`Lock-UagSecretVault` disposed the caller's `SecureString`.** Unlock, lock, unlock
+  again with the same `$master` variable threw "Cannot access a disposed object". The
+  session now holds its own copy and disposes only that. Found by the tests, which is
+  what they are for.
+
+### Security
+
+- No secret is ever a process argument.
+- The master password is held for as long as the vault is unlocked, because
+  `keepassxc-cli` is stateless and needs it for every lookup. The vault locks itself
+  after 30 minutes idle by default, checked when a secret is next requested rather than
+  on a timer — a background thread zeroing a credential halfway through a deployment
+  stage would be worse than the exposure it prevents.
+- On Linux and macOS a `SecureString` is not encrypted, only wrapped; .NET obfuscates it
+  on Windows only. A value read back from a child process arrives as a .NET string that
+  cannot be erased. Neither is fixable from here, and both are in SECURITY.md.
+- An exported attachment is written in the clear into the restricted directory, mode 700,
+  with a warning. Deleting it is the caller's job.
+
+### Documentation
+
+- [docs/secrets-guide.md](docs/secrets-guide.md), new.
+- `docs/ini-reference.md` documents `[Secrets]`; SECURITY.md states the changed rule and
+  what holding a master password costs; `docs/dependencies.md` covers KeePassXC and
+  SecretManagement as optional.
+
+### Known limitations
+
+- Both providers are `Untested`. Nothing here has supplied a secret for a real
+  deployment.
+- Entries are addressed by path, not by UUID, because `keepassxc-cli` takes no UUID —
+  so renaming an entry breaks a reference. The error names the reference that failed.
+- A multi-line value cannot be read back unambiguously and is refused rather than
+  truncated.
+- The desktop interface has no vault screen; that waits on Phase 2 like everything else
+  there.
+
 ## [0.3.1] — 2026-12-03
 
 A desktop interface for the part of the work that cannot break anything. A patch release

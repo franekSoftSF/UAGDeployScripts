@@ -135,6 +135,41 @@ contain the script for a newer platform.
 
 ---
 
+### A secret vault — optional, and only if you use references
+
+Needed only when an INI declares a `[Secrets]` reference. Nothing else in this project
+requires either of these, and a deployment that prompts for its passwords needs neither.
+
+**KeePassXC**, for KDBX files — <https://keepassxc.org>:
+
+| | |
+| --- | --- |
+| Windows | `winget install --id KeePassXCTeam.KeePassXC` |
+| macOS | `brew install --cask keepassxc` |
+| Debian / Ubuntu | `apt install keepassxc` |
+| Fedora / RHEL | `dnf install keepassxc` |
+
+Only `keepassxc-cli` is used, never the graphical application. The Windows installer does
+not add itself to `PATH`, so this project also looks in `%ProgramFiles%\KeePassXC` and
+`%LOCALAPPDATA%\Programs\KeePassXC`; `Get-UagSecretProvider` reports the path it found.
+
+The library route was considered and rejected: KeePassLib is GPL-2.0, which would make
+this module GPL, and KDBX4 needs Argon2 and ChaCha20, neither of which is in the .NET
+base class library. See [secrets-guide.md](secrets-guide.md).
+
+**Microsoft.PowerShell.SecretManagement**, for everything else:
+
+```powershell
+Install-Module Microsoft.PowerShell.SecretManagement -Scope CurrentUser
+Install-Module Microsoft.PowerShell.SecretStore -Scope CurrentUser   # or another extension
+```
+
+It is an abstraction over vaults rather than a vault, so this one dependency covers Azure
+Key Vault, HashiCorp Vault, 1Password and anything else with an extension. It unlocks its
+own vaults, so this project never holds a key for it.
+
+---
+
 ## Proxmox VE
 
 The lightest set of requirements of any platform here, deliberately.

@@ -139,6 +139,26 @@ foreach ($tool in @(
     }
 }
 
+# ---- secret vaults, needed only for [Secrets] references ------------------
+# Asked of the module rather than probed here, so this script and
+# Get-UagSecretProvider can never disagree about where keepassxc-cli lives.
+try {
+    Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'src/UagOrchestrator/UagOrchestrator.psd1') `
+        -Force -ErrorAction Stop
+
+    foreach ($provider in (Get-UagSecretProvider)) {
+        if ($provider.Available) {
+            Write-Requirement "vault: $($provider.Name)" 'ok' $provider.Detail
+        }
+        else {
+            Write-Requirement "vault: $($provider.Name)" 'optional' "$($provider.Detail) Needed only for [Secrets] references."
+        }
+    }
+}
+catch {
+    Write-Requirement 'secret vaults' 'optional' "Could not ask the module: $($_.Exception.Message)"
+}
+
 # ---------------------------------------------------------------------------
 # Install the gallery modules
 # ---------------------------------------------------------------------------

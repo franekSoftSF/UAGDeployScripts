@@ -296,19 +296,63 @@ layer, each CSV row the upper one. An empty cell leaves the template value alone
 
 ---
 
-## Secrets do not belong in an INI file
+## `[Secrets]`
 
-Appliance passwords are supplied at deployment time, interactively or as a
-`SecureString`, and never read from the INI.
+This project's own section. No Omnissa script reads it, which is what makes it safe to
+put a reference here: it can never reach the vendor module as if it were a password.
+
+It holds **references**, never values.
+
+| Key | Meaning |
+| --- | --- |
+| `vault` | Where the vault lives. Informational: it is used to say which file to unlock when none is open. Unlocking stays a deliberate act. |
+| `rootPassword` | Reference to the appliance root password |
+| `adminPassword` | Reference to the Admin UI password |
+
+Any other key is reported as unrecognised and ignored, the same way an unknown `[General]`
+key is.
+
+```ini
+[Secrets]
+vault         = C:\lab\uag-lab.kdbx
+rootPassword  = keepass:UAG Lab/uag-edge-01
+adminPassword = keepass:UAG Lab/uag-edge-01#AdminPassword
+```
+
+A reference is `<provider>:<identifier>[#<attribute>]`. Without an attribute it reads the
+entry's password; `#Name` reads a named attribute, including a custom protected one.
+
+A value in this section that is **not** shaped like a reference fails validation, and the
+error never repeats the value it is complaining about.
+
+Precedence, per appliance: a `SecureString` passed on the command line wins, then the
+reference, then a prompt. Full detail in [secrets-guide.md](secrets-guide.md).
+
+---
+
+## Passwords still do not belong in an INI file
+
+Appliance passwords are supplied at deployment time — interactively, as a
+`SecureString`, or resolved from a vault through `[Secrets]` — and are never read
+literally from the INI.
 
 Secret-bearing keys that the vendor sections *do* define — `apiServerPassword`,
 `sharedSecret`, `pemPrivKey`, `pfxCerts`, `bearerToken`, `clientSecret`,
 `privacyPassword`, `communityName` — are read only by the Omnissa module when it builds
 `settingsJSON`. This project:
 
-- **omits** them from `Export-UagIni` output unless you pass `-IncludeSecrets`
-- **refuses** a CSV column whose name looks secret-bearing
-- **redacts** them from every log line, error message, stage result and job record
+- **omits** them from `Export-UagIni` output unless you pass `-IncludeSecrets` — but
+  writes a *reference* through, because a reference is not a secret and dropping it would
+  silently break every generated file in a batch;
+- **refuses** a CSV column whose name looks secret-bearing, unless every value in it is a
+  reference. One literal among them is refused by column and row, without quoting the
+  value;
+- **redacts** them from every log line, error message, stage result and job record.
 
-Keep any INI file that contains them out of version control and in a directory with
-restricted permissions. See [SECURITY.md](../SECURITY.md).
+The exemption is drawn on the value, not the name, and only when the scheme names a
+registered provider — so a password that happens to look like a reference
+(`Passw0rd:letmein`) is still treated as a secret.
+
+Keep any INI file that contains a literal secret out of version control and in a
+directory with restricted permissions. A file that contains only references does not need
+that treatment, which is the point. See [SECURITY.md](../SECURITY.md).

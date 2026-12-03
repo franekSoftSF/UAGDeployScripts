@@ -192,6 +192,76 @@ function Test-UagConfiguration {
                 Add-ValidationCheck 'security:ssh' 'Pass' 'SSH is disabled on the appliance; use the console.'
             }
 
+            # ---- secret references -------------------------------------------
+            # The [Secrets] section is this project's own; no Omnissa script reads it.
+            # It holds references, and the first check is that it holds nothing else:
+            # a literal in here is a password sitting in a file that this project
+            # promises never holds one, so it fails validation rather than working
+            # quietly.
+            # Section names are matched case-insensitively by the parser, so ask it
+            # rather than indexing, which would miss '[secrets]'.
+            $secretSectionName = @($config.Sections.Keys | Where-Object { $_ -eq 'Secrets' }) | Select-Object -First 1
+            $secretSection = if ($secretSectionName) { $config.Sections[$secretSectionName] } else { $null }
+            if ($secretSection) {
+                $declarations = @(Get-UagSecretReference -Configuration $config)
+
+                foreach ($declaration in $declarations) {
+                    if (-not $declaration.IsReference) {
+                        Add-ValidationCheck "secret:$($declaration.Key)" 'Fail' $declaration.Problem `
+                            'Move the value into a vault, write a reference here instead, and change the password that was exposed.'
+                        continue
+                    }
+
+                    $parsed = $null
+                    try { $parsed = ConvertTo-UagSecretReference -Reference $declaration.Reference }
+                    catch {
+                        Add-ValidationCheck "secret:$($declaration.Key)" 'Fail' $_.Exception.Message `
+                            'Use the form <provider>:<identifier>, for example keepass:UAG Lab/uag-edge-01.'
+                        continue
+                    }
+
+                    try { $null = Get-UagSecretProviderDescriptor -Name $parsed.Provider }
+                    catch {
+                        Add-ValidationCheck "secret:$($declaration.Key)" 'Fail' $_.Exception.Message `
+                            'Check the spelling of the provider, or see Get-UagSecretProvider.'
+                        continue
+                    }
+
+                    # Resolved only when a vault is already open. Validation never
+                    # prompts for a master password: a command that is safe to run
+                    # against a stranger's file should not be able to ask for the key to
+                    # your estate.
+                    $session = Get-UagSecretSession
+                    if (-not $session) {
+                        Add-ValidationCheck "secret:$($declaration.Key)" 'Skip' `
+                            "'$($declaration.Reference)' was not resolved: no vault is unlocked." `
+                            "Unlock-UagSecretVault -Path $(if (Get-UagSecretVaultHint -Configuration $config) { "'$(Get-UagSecretVaultHint -Configuration $config)'" } else { '<your vault>' }), then validate again."
+                        continue
+                    }
+
+                    $check = Test-UagSecretReference -Reference $declaration.Reference
+                    if ($check.Resolved) {
+                        # The length, never the value. A length is enough to notice that
+                        # a reference points at the wrong field; it is not enough to be
+                        # worth protecting.
+                        Add-ValidationCheck "secret:$($declaration.Key)" 'Pass' `
+                            "'$($declaration.Reference)' resolved from $([System.IO.Path]::GetFileName($session.VaultPath)) ($($check.Length) characters)."
+                    }
+                    else {
+                        Add-ValidationCheck "secret:$($declaration.Key)" 'Fail' $check.Problem `
+                            'List what the vault holds with Get-UagSecretEntry.'
+                    }
+                }
+
+                $recognised = @('vault', 'rootPassword', 'adminPassword')
+                foreach ($key in $secretSection.Values.Keys) {
+                    if ($key -in $recognised) { continue }
+                    Add-ValidationCheck 'secret:unknown' 'Warn' `
+                        "[Secrets] '$key' is not a key this tool reads, and is ignored." `
+                        "Recognised keys: $($recognised -join ', ')."
+                }
+            }
+
             # ---- provider resolution and preflight ---------------------------
             $providerDescriptor = $null
             try {

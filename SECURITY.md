@@ -30,10 +30,30 @@ material, AirWatch API passwords, RADIUS shared secrets and SNMP community strin
 
 ## How secrets are handled
 
-### They never live in an INI file
+### They never live in an INI file. A reference may.
 
-Appliance root and admin passwords are supplied at deployment time — interactively, or as
-a `SecureString` — and are never read from an INI file.
+Appliance root and administrator passwords are supplied at deployment time —
+interactively, as a `SecureString`, or resolved from a vault — and are never read from an
+INI file.
+
+What an INI file may hold is a *reference*: `rootPassword=keepass:UAG Lab/uag-edge-01`
+names where a secret lives and contains none of it, so it is committed and reviewed like
+any other setting. References live in `[Secrets]`, which is this project's own section
+and which no Omnissa script reads, so a reference cannot reach the vendor module as if it
+were a password.
+
+The distinction is enforced rather than assumed:
+
+- a value in `[Secrets]` that is not shaped like a reference **fails validation**, and
+  the error never repeats the value;
+- `Test-UagSecretValue` exempts a value from secret handling only when its scheme names a
+  **registered provider**, so a password that happens to look like a reference
+  (`Passw0rd:letmein`) is still treated as a secret;
+- a CSV column of references is allowed; one literal among them is refused by column and
+  row, again without quoting the value.
+
+Resolved values are `SecureString`, converted as late as possible. `Get-UagSecret` has no
+plain-text switch.
 
 Secret-bearing keys that the vendor sections *do* define are read only by the Omnissa
 module when it builds `settingsJSON`. This project:
@@ -132,6 +152,34 @@ them on the node console, and refuses to replace an existing entry without `-For
 every time, and the warning says what is at stake: the seed you are about to upload holds
 the appliance passwords, so a man-in-the-middle on the management network reads them. Use
 it only in a disposable isolated lab, if at all.
+
+### A vault master password, and what holding it costs
+
+`keepassxc-cli` is stateless: it opens the file, reads, and exits. So an unlocked vault
+means this process holds the master password as a `SecureString` for as long as it stays
+unlocked. That is a real exposure and it is the price of not prompting once per
+appliance.
+
+What is done about it:
+
+- the master password reaches the child process on **stdin**, marshalled to unmanaged
+  memory, copied into a `char[]`, written, and both cleared immediately
+  (`Invoke-UagProcess -SecureStandardInput`). It is never a `[string]`, which cannot be
+  cleared, and never an argument;
+- the session holds its **own copy**, so `Lock-UagSecretVault` never disposes an object
+  the caller still owns;
+- the vault locks itself after 30 minutes idle by default, checked when a secret is next
+  requested rather than on a timer — a background thread zeroing a credential halfway
+  through a deployment stage would be worse than the exposure it prevents;
+- a failed unlock keeps nothing.
+
+What is **not** promised: on Linux and macOS a `SecureString` is not encrypted at all,
+only wrapped — .NET obfuscates it on Windows only. A value read back from a child
+process arrives as a .NET string that cannot be erased. Neither is fixable from here.
+`Lock-UagSecretVault` exists so the window can be closed deliberately.
+
+An exported attachment (`Export-UagSecretAttachment`) is written in the clear into the
+restricted directory, mode 700, and you are warned. Deleting it is the caller's job.
 
 ### No passwords on command lines, ever
 

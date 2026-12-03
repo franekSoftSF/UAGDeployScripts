@@ -21,7 +21,20 @@ function Import-UagApplianceCsv {
         The generated files are complete, ordinary INI files: they work with this tool,
         and the [General] parts work with the Omnissa vendor scripts.
 
-        Secrets do not belong in a CSV. A column that looks secret-bearing is refused.
+        Secrets do not belong in a CSV, and a column that looks secret-bearing is
+        refused - unless every value in it is a secret *reference*, which is a pointer to
+        a vault entry and not a secret. That exception is the point of the feature: it is
+        what lets ten appliances have ten different root passwords instead of sharing
+        one, which is what actually happens when the alternative is typing a password
+        ten times.
+
+            name,         Secrets.rootPassword
+            uag-edge-01,  keepass:UAG Lab/uag-edge-01
+            uag-edge-02,  keepass:UAG Lab/uag-edge-02
+
+        The check is per cell, not per column: one literal among the references is
+        refused by row and column, because a single pasted password in a file about to
+        be committed is exactly what this rule exists to catch.
 
     .PARAMETER Path
         The CSV file.
@@ -87,9 +100,32 @@ function Import-UagApplianceCsv {
     $columns = @($rows[0].PSObject.Properties.Name)
 
     # Refuse secrets in a CSV: it is the file most likely to be shared or committed.
+    # A column of vault references is allowed, because a reference is not a secret - see
+    # Test-UagSecretValue for why that distinction is drawn on the value, not the name.
     $secretColumns = @($columns | Where-Object { Test-UagSecretKeyName -Name ($_ -replace '^.*\.', '') })
+
+    $literalColumns = [System.Collections.Generic.List[string]]::new()
+    foreach ($column in $secretColumns) {
+        $rowNumber = 1
+        foreach ($row in $rows) {
+            $rowNumber++
+            $cell = [string]$row.$column
+            if ([string]::IsNullOrWhiteSpace($cell)) { continue }
+            if (Test-UagSecretReferenceSyntax -Value $cell) { continue }
+
+            # The column, the row and nothing else. Quoting the cell would copy the
+            # password into an error message, a transcript and probably a bug report.
+            $literalColumns.Add("$column (row $rowNumber)")
+            break
+        }
+    }
+
+    if ($literalColumns.Count -gt 0) {
+        throw "The CSV holds a value that looks like a secret rather than a reference: $($literalColumns -join ', '). Passwords and keys must not live in a CSV. Put the password in a vault and write a reference such as 'keepass:UAG Lab/uag-edge-01' instead, or supply the password at deployment time."
+    }
+
     if ($secretColumns.Count -gt 0) {
-        throw "The CSV contains column(s) that look secret-bearing: $($secretColumns -join ', '). Passwords and keys must not live in a CSV. Appliance passwords are supplied at deployment time; certificates and backend credentials belong in the template INI, referenced from a protected location."
+        Write-Verbose "Secret-bearing column(s) $($secretColumns -join ', ') hold vault references only, which is allowed."
     }
 
     if (-not $NameColumn) {

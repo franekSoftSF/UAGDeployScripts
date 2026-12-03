@@ -1,0 +1,11 @@
+name,vmid,ip0,bridge0,tags,Secrets.rootPassword
+uag-lab-01,911,192.0.2.101,vmbr10,uag;batch;site-a,keepass:UAG Lab/uag-lab-01
+uag-lab-02,912,192.0.2.102,vmbr10,uag;batch;site-a,keepass:UAG Lab/uag-lab-02
+uag-lab-03,913,192.0.2.103,vmbr10,uag;batch;site-a,keepass:UAG Lab/uag-lab-03
+uag-lab-04,914,192.0.2.104,vmbr10,uag;batch;site-a,keepass:UAG Lab/uag-lab-04
+uag-lab-05,915,192.0.2.105,vmbr10,uag;batch;site-a,keepass:UAG Lab/uag-lab-05
+uag-lab-06,916,192.0.2.106,vmbr11,uag;batch;site-b,keepass:UAG Lab/uag-lab-06
+uag-lab-07,917,192.0.2.107,vmbr11,uag;batch;site-b,keepass:UAG Lab/uag-lab-07
+uag-lab-08,918,192.0.2.108,vmbr11,uag;batch;site-b,keepass:UAG Lab/uag-lab-08
+uag-lab-09,919,192.0.2.109,vmbr11,uag;batch;site-b,keepass:UAG Lab/uag-lab-09
+uag-lab-10,920,192.0.2.110,vmbr11,uag;batch;site-b,keepass:UAG Lab/uag-lab-10

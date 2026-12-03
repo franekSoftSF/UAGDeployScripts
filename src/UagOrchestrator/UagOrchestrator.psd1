@@ -3,7 +3,7 @@
 #
 @{
     RootModule           = 'UagOrchestrator.psm1'
-    ModuleVersion        = '0.3.1'
+    ModuleVersion        = '0.4.0'
     GUID                 = 'a4f2c1e8-5d6b-4a91-9c37-2b8e0f4d7a51'
     Author               = 'UAG Multi-Platform Deployment Orchestrator contributors'
     CompanyName          = 'Community project'
@@ -45,6 +45,16 @@
         'Test-UagHealth'
         'Get-UagDeploymentState'
         'Remove-UagDeployment'
+        # Secrets
+        'Get-UagSecretProvider'
+        'Unlock-UagSecretVault'
+        'Lock-UagSecretVault'
+        'Get-UagSecretVault'
+        'Get-UagSecret'
+        'Get-UagSecretEntry'
+        'Export-UagSecretAttachment'
+        'Test-UagSecretReference'
+        'Get-UagSecretReference'
         # Diagnostics
         'Get-UagLogPath'
         'Protect-UagSecretString'

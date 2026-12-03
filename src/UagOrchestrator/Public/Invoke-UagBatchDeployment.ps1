@@ -227,26 +227,76 @@ function Invoke-UagBatchDeployment {
         }
 
         # ------------------------------------- 4: credentials and seeds, once
-        if (-not $RootPassword) {
-            $RootPassword = Read-Host "Appliance root password (used for all $($deployable.Count) appliance(s))" -AsSecureString
+        #
+        # Each definition is parsed once here and carried on its plan, because the next
+        # three steps all need it and re-reading the file three times invites the three
+        # reads to disagree.
+        foreach ($plan in $deployable) {
+            $plan | Add-Member -NotePropertyName 'Configuration' -NotePropertyValue (Import-UagIni -Path $plan.Path) -Force
+            $declared = @(Get-UagSecretReference -Configuration $plan.Configuration)
+
+            $broken = @($declared | Where-Object { -not $_.IsReference })
+            if ($broken.Count -gt 0) { throw "'$($plan.Label)': $($broken[0].Problem)" }
+
+            $plan | Add-Member -NotePropertyName 'HasRootReference' `
+                -NotePropertyValue ([bool](@($declared | Where-Object { $_.Key -eq 'rootPassword' }).Count)) -Force
+            $plan | Add-Member -NotePropertyName 'HasAdminReference' `
+                -NotePropertyValue ([bool](@($declared | Where-Object { $_.Key -eq 'adminPassword' }).Count)) -Force
+        }
+
+        # Prompt only for what the vault does not already answer. When every appliance
+        # names its own root password, this asks nothing at all - which is the whole
+        # point: the alternative to per-appliance secrets is not ten prompts, it is one
+        # password shared across the estate.
+        $needRootPrompt = @($deployable | Where-Object { -not $_.HasRootReference }).Count
+        $needAdminPrompt = @($deployable | Where-Object { -not $_.HasAdminReference }).Count
+
+        if (-not $RootPassword -and $needRootPrompt -gt 0) {
+            $forWhich = if ($needRootPrompt -eq $deployable.Count) { "all $($deployable.Count) appliance(s)" } else { "the $needRootPrompt appliance(s) without a [Secrets] reference" }
+            $RootPassword = Read-Host "Appliance root password (used for $forWhich)" -AsSecureString
             if ($RootPassword.Length -eq 0) { throw 'A root password is required.' }
         }
-        if (-not $AdminPassword -and -not $NoAdminPassword) {
-            $AdminPassword = Read-Host 'Admin UI password for all appliances (press Enter to skip)' -AsSecureString
+        if (-not $AdminPassword -and -not $NoAdminPassword -and $needAdminPrompt -gt 0) {
+            $AdminPassword = Read-Host 'Admin UI password for the appliances without a [Secrets] reference (press Enter to skip)' -AsSecureString
             if ($AdminPassword.Length -eq 0) { $AdminPassword = $null }
+        }
+
+        # Resolved per appliance, and stored on the plan rather than passed around as one
+        # batch-wide pair, so an appliance with its own reference genuinely gets its own
+        # password instead of the shared one.
+        foreach ($plan in $deployable) {
+            $resolved = Resolve-UagApplianceSecret -Configuration $plan.Configuration `
+                -RootPassword $(if ($plan.HasRootReference) { $null } else { $RootPassword }) `
+                -AdminPassword $(if ($plan.HasAdminReference) { $null } else { $AdminPassword })
+
+            $plan | Add-Member -NotePropertyName 'RootPassword' -NotePropertyValue $resolved.RootPassword -Force
+            $plan | Add-Member -NotePropertyName 'AdminPassword' -NotePropertyValue $resolved.AdminPassword -Force
+
+            if ($resolved.FromVault.Count -gt 0) {
+                Write-Host "  $($plan.Label): $($resolved.FromVault -join ' and ') from the vault." -ForegroundColor DarkGray
+                Write-UagLog -Activity 'secret:apply' -Message "'$($plan.Label)': $($resolved.FromVault -join ', ') came from the vault."
+            }
         }
 
         Write-Host ''
         Write-Host 'Building cloud-init seeds. This is the last step that may ask you anything.' -ForegroundColor Cyan
 
         foreach ($plan in $deployable) {
-            $config = Import-UagIni -Path $plan.Path
+            $config = $plan.Configuration
             $provider = Resolve-UagProvider -Configuration $config
             if ($provider.Mode -ne 'Native') {
                 # Delegated providers build their own payload inside the vendor script,
                 # which prompts. Those cannot run unattended in a wave.
                 $plan | Add-Member -NotePropertyName 'Seed' -NotePropertyValue $null -Force
                 $plan | Add-Member -NotePropertyName 'Delegated' -NotePropertyValue $true -Force
+
+                # A parallel wave re-imports the module in a fresh runspace, which has no
+                # unlocked vault and no console to prompt at. A native appliance is fine
+                # because its passwords are already inside the seed built here; a
+                # delegated one would ask the vendor script's questions into a void.
+                if ($Mode -eq 'Parallel') {
+                    throw "'$($plan.Label)' uses the delegated '$($provider.Name)' provider, which builds its own payload by prompting inside the Omnissa script. That cannot run in a parallel wave. Use -Mode Sequential for this batch."
+                }
                 continue
             }
 
@@ -265,8 +315,8 @@ function Invoke-UagBatchDeployment {
                 $settingsJson = New-UagSettingsJson -Configuration $config -VendorModule $moduleCandidate
             }
 
-            $seedParams = @{ Configuration = $config; RootPassword = $RootPassword; AllowUnverifiedKeys = $AcceptUntested }
-            if ($AdminPassword) { $seedParams['AdminPassword'] = $AdminPassword }
+            $seedParams = @{ Configuration = $config; RootPassword = $plan.RootPassword; AllowUnverifiedKeys = $AcceptUntested }
+            if ($plan.AdminPassword) { $seedParams['AdminPassword'] = $plan.AdminPassword }
             if ($settingsJson) { $seedParams['SettingsJson'] = $settingsJson } else { $seedParams['WithoutSettingsJson'] = $true }
 
             $plan | Add-Member -NotePropertyName 'Seed' -NotePropertyValue (New-UagUserData @seedParams -WarningAction SilentlyContinue) -Force
@@ -294,7 +344,7 @@ function Invoke-UagBatchDeployment {
                     $plan.SkipReason = 'scheduling stopped after an earlier failure'
                     continue
                 }
-                $job = Invoke-UagBatchItem -Plan $plan -RootPassword $RootPassword -AdminPassword $AdminPassword `
+                $job = Invoke-UagBatchItem -Plan $plan -RootPassword $plan.RootPassword -AdminPassword $plan.AdminPassword `
                     -NoAdminPassword:$NoAdminPassword -WithoutSettingsJson:$WithoutSettingsJson -Argument $deployArguments
                 $jobs.Add($job)
                 if ($job.Status -eq 'Failed' -and $OnError -eq 'Stop') {

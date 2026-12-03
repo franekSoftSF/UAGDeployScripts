@@ -364,7 +364,7 @@ function Export-UagIni {
             $values = $Configuration.Sections[$section].Values
             if (-not $values.Contains($key)) { continue }
 
-            if ((-not $IncludeSecrets) -and (Test-UagSecretKeyName -Name $key)) {
+            if ((-not $IncludeSecrets) -and (Test-UagSecretValue -Name $key -Value ([string]$values[$key]))) {
                 $out.Add("# $key omitted by Export-UagIni (secret-bearing). Use -IncludeSecrets to write it.")
                 $emitted["$section/$key"] = $true
                 $anchor[$section] = $out.Count
@@ -385,7 +385,10 @@ function Export-UagIni {
             $pending = @()
             foreach ($key in $Configuration.Sections[$sectionName].Values.Keys) {
                 if ($emitted.ContainsKey("$sectionName/$key")) { continue }
-                if ((-not $IncludeSecrets) -and (Test-UagSecretKeyName -Name $key)) { continue }
+                if ((-not $IncludeSecrets) -and
+                    (Test-UagSecretValue -Name $key -Value ([string]$Configuration.Sections[$sectionName].Values[$key]))) {
+                    continue
+                }
                 $pending += $key
             }
             if ($pending.Count -eq 0) { continue }
@@ -532,7 +535,7 @@ function Get-UagEffectiveConfiguration {
         foreach ($sectionName in $Configuration.Sections.Keys) {
             foreach ($key in $Configuration.Sections[$sectionName].Values.Keys) {
                 $value = [string]$Configuration.Sections[$sectionName].Values[$key]
-                $secret = Test-UagSecretKeyName -Name $key
+                $secret = Test-UagSecretValue -Name $key -Value $value
                 $source = $fallback
                 if ($Configuration.Origin -and $Configuration.Origin.Contains("$sectionName/$key")) {
                     $source = $Configuration.Origin["$sectionName/$key"]

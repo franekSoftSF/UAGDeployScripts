@@ -47,6 +47,9 @@ $script:UagModuleRoot = $PSScriptRoot
 # Registry of provider implementations, populated by Providers/*.ps1
 $script:UagProviders = [ordered]@{}
 
+# Secret providers and the one unlocked vault live in Private/Secrets.ps1, which declares
+# them before SecretProviders/*.ps1 registers into them.
+
 # Resolved at first use by Get-UagLogPath
 $script:UagLogFile = $null
 
@@ -54,7 +57,9 @@ $script:UagLogFile = $null
 # Dot-source implementation files. Private first, then providers, then public.
 # ---------------------------------------------------------------------------
 
-foreach ($folder in @('Private', 'Providers', 'Public')) {
+# SecretProviders sits between Private and Providers: it needs the contract defined in
+# Private/Secrets.ps1, and a hypervisor provider may resolve a secret reference.
+foreach ($folder in @('Private', 'SecretProviders', 'Providers', 'Public')) {
     $dir = Join-Path $script:UagModuleRoot $folder
     if (-not (Test-Path -LiteralPath $dir)) { continue }
     foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.ps1' | Sort-Object Name) {
