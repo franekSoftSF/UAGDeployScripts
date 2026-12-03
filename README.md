@@ -1,243 +1,489 @@
-# UAG on Proxmox — Community Lab PoC v0.2.2
+# UAG Multi-Platform Deployment Orchestrator
 
-**Experimental / LAB ONLY / NOT officially supported by Omnissa.** Independent community experiment, not an Omnissa product or production deployment recommendation. No warranty or support is provided. Do not use on Internet-facing or production systems. Check vendor licensing and support terms before use.
+Deploy Omnissa Unified Access Gateway appliances from one vendor-compatible INI file to
+**Proxmox VE**, **VMware vSphere**, **Microsoft Hyper-V**, **Nutanix AHV** and
+**Red Hat OpenShift** — with a single command and no manual steps in between.
 
-## What was observed
+> **Independent community project. Not an Omnissa product, not endorsed by Omnissa and
+> not officially supported.** No warranty. Proxmox VE is not a platform Omnissa lists as
+> supported for Unified Access Gateway. Check your vendor licensing and support terms
+> before using any of this, and do not point it at a production or Internet-facing
+> gateway. See [SECURITY.md](SECURITY.md) and [LICENSE-NOTICE.md](LICENSE-NOTICE.md).
 
-On Proxmox VE 9.2.2 with UAG 26.09.1, a fresh original QCOW2 booted with CPU host, SeaBIOS, VirtIO SCSI single, one VirtIO NIC, and SMBIOS manufacturer=RedHat,product=OpenShift. The appliance detected KVM and the OpenShift DMI string, installed its bundled cloud-init package, read the NoCloud seed, applied the UAG settings and disabled cloud-init after provisioning. Root console and admin UI login worked, static IPv4 persisted after reboot, and no systemd units were failed after reboot. Admin and esmanager processes were running. No Edge Services were configured or tested. Initial boot had logrotate and systemd-firstboot errors which were absent after reboot. SSH root access was separately modified for troubleshooting and is NOT part of this tool.
+---
 
-This release reconstructs the successful manual procedure using the earlier prototype. The Python dry-run was tested; the revised package itself has not been end-to-end tested on a real host. No support, security, FIPS/NIAP, upgrade, HA or multi-NIC compatibility claim is made. SMBIOS identification is deliberately changed for the experiment; this does not make Proxmox an OpenShift platform.
+## What it does
 
-## Key mechanism: SMBIOS platform identification (required before first boot)
+Two things the vendor scripts do not:
 
-The initial generic KVM test did not provision correctly: UAG selected its AWS-related initialization path rather than OpenShift. The successful test used a fresh QCOW2 and deliberately supplied OpenShift DMI identification through Proxmox SMBIOS Type 1. This is the central experimental workaround, not an OpenShift installation or a supported platform conversion.
+**1. Proxmox VE, fully automated over SSH and SCP.** Omnissa ships no Proxmox
+deployment script, and the manual procedure is long and easy to get wrong. This tool
+runs all of it — discover, preflight, upload image, upload seed, create VM, boot,
+verify — as `ssh` and `scp` calls. No API token, no agent, nothing left on the node.
 
-| SMBIOS field | Required value for this experiment |
+**2. Hyper-V VLAN tagging, applied before the first boot.** The Omnissa
+`uagdeployhv.ps1` script sets **no VLAN on any adapter**. On a trunked switch that means
+every appliance comes up untagged and someone has to open Hyper-V Manager and type the
+VLAN ID in by hand, after the appliance has already booted on the wrong network. Here the
+VLAN comes from the INI file, is applied with `Set-VMNetworkAdapterVlan` before anything
+starts, is read back, and the deployment **stops** if it did not take effect.
+
+Everything else is orchestration the vendor scripts leave to you: validation that fails
+*before* a change, a dry run that genuinely changes nothing, one image upload shared by
+many appliances, bulk deployment, scoped cleanup, and a redacted audit log.
+
+### The key insight
+
+Three platforms consume the **same** UAG key/value payload and differ only in transport:
+
+| Platform | Image | How the settings reach the appliance |
+| --- | --- | --- |
+| Proxmox VE | QCOW2 | NoCloud cloud-init seed (`cicustom` snippet) |
+| Nutanix AHV | QCOW2 | base64 `cloudInitScript` via Prism Central v4 |
+| Red Hat OpenShift | QCOW2 | `cloudInitNoCloud` Kubernetes Secret |
+| VMware vSphere | OVA | OVF properties (`--prop:key=value`) via ovftool |
+| Microsoft Hyper-V | VHDX | Hyper-V Key-Value Pairs (data exchange service) |
+
+So there is **one** payload builder in this project and five transports. The key names,
+their order and the conditions under which each is emitted come from the Omnissa
+`uagdeploy` bundle for release 26.09.1 — nothing is invented.
+
+---
+
+## Quick start (Proxmox VE)
+
+### 1. Prerequisites
+
+| On your Windows workstation | On the Proxmox node |
 | --- | --- |
-| Manufacturer | `RedHat` |
-| Product | `OpenShift` |
+| **PowerShell 7.2 or newer** (`pwsh`, not `powershell`) | Proxmox VE 8 or 9, root SSH access by key |
+| OpenSSH client (`ssh`, `scp`) — a Windows optional feature | A storage that allows `images` |
+| The UAG QCOW2 image from Omnissa Customer Connect | A directory storage that allows `snippets` |
+| *(optional)* the Omnissa UAG PowerShell Scripts bundle | An isolated bridge for the lab |
 
-`deploy.py` automatically includes the following arguments in `qm create`:
+The UAG image to download is the **QCOW2 published for Nutanix and OpenShift** — it is
+the same disk Proxmox needs. No vendor image or script is redistributed here.
 
-```python
-'--smbios1', 'manufacturer=RedHat,product=OpenShift'
+**PowerShell 7 only.** Every script carries `#Requires -Version 7.2` and
+`#Requires -PSEdition Core`, so running one under Windows PowerShell 5.1 is refused by
+the shell before any of its code executes. Start `pwsh`. The single exception is the
+Hyper-V key-value pair helper, which must run under Windows PowerShell and is launched as
+a child process — you never invoke it yourself. Full detail in
+[docs/dependencies.md](docs/dependencies.md).
+
+### 2. Install
+
+```powershell
+git clone https://github.com/franekSoftSF/uag-proxmox.git
+cd uag-proxmox
+.\Start-Uag.ps1
 ```
 
-For a manually created, stopped VM with a fresh, never-booted UAG disk, the equivalent command is:
+`Start-Uag.ps1` checks your prerequisites, imports the module and prints what to do next.
+To import it by hand instead:
 
-```bash
-qm set 901 --smbios1 manufacturer=RedHat,product=OpenShift
-qm config 901 | grep '^smbios1:'
+```powershell
+Import-Module .\src\UagOrchestrator\UagOrchestrator.psd1
 ```
 
-Expected configuration:
+### 3. Record the node's SSH host key, once
+
+```powershell
+Register-UagHostKey -HostName pve-lab
+```
+
+It prints the fingerprints and asks you to confirm them. Verify them on the node console
+first — this is the step that stops a man-in-the-middle reading an appliance password out
+of the cloud-init seed you are about to upload:
+
+```powershell
+ssh pve-lab "for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf `$f; done"
+```
+
+### 4. Write your INI file
+
+Copy [`examples/proxmox-single.ini`](examples/proxmox-single.ini) and edit it. Three
+sections matter:
+
+```ini
+[General]                                  # the Omnissa vendor section, unchanged
+name=uag-lab
+deploymentOption=onenic
+ipMode0=STATICV4
+ip0=192.0.2.20
+netmask0=255.255.255.0
+defaultGateway=192.0.2.1
+DNS=192.0.2.53
+
+[Proxmox]                                  # where and how to build the VM
+sshHost=pve-lab
+vmid=901
+diskStorage=local-lvm
+snippetStorage=local
+bridge0=vmbr10
+vlan0=100                                  # optional: VLAN tag, applied automatically
+smbios1=manufacturer=RedHat,product=OpenShift
+
+[Import]                                   # the image, and how it gets onto the node
+source=C:\UAGs\euc-unified-access-gateway-26.09.1.0-...-system.qcow2
+sha256=<the digest Omnissa published>
+stagingDir=/root/uag-images
+reuseIfPresent=true
+```
+
+### 5. Validate, then dry run, then deploy
+
+```powershell
+Test-UagConfiguration -Path .\my-uag.ini
+```
+
+```powershell
+Invoke-UagDeployment -Path .\my-uag.ini -WhatIf
+```
+
+```powershell
+Invoke-UagDeployment -Path .\my-uag.ini -Start -Wait
+```
+
+That is the whole workflow. The third command stages the image, uploads the seed,
+creates the VM, boots it and waits for the Admin UI — with no manual step in between.
+
+---
+
+## What you actually see
+
+These are real outputs, captured from this tool. No lab is needed for any of them.
+
+### `Get-UagProvider` — what is implemented, and by whom
 
 ```text
-smbios1: manufacturer=RedHat,product=OpenShift
+Name            Mode      Status
+----            ----      ------
+HyperV          Native    Vendor-supported platform, this implementation not yet verified in a lab
+HyperVDelegated Delegated Vendor-supported, not verified by this project
+Nutanix         Delegated Vendor-supported, not verified by this project
+OpenShift       Delegated Vendor Limited Availability, not verified by this project
+Proxmox         Native    Community-experimental
+VSphere         Delegated Vendor-supported, not verified by this project
 ```
 
-If the VM already has other SMBIOS fields (such as a UUID), preserve them when changing the configuration. In the Proxmox UI, the corresponding setting is VM > Options > SMBIOS settings (type1). Set Manufacturer and Product, then verify with `qm config`.
+### `Test-UagConfiguration -Local` — validation before anything is touched
 
-**Do this before the first boot.** Changing SMBIOS after a failed provisioning attempt is not equivalent to starting with a clean disk. Do not reset first-boot flags to retry; import a fresh original QCOW2 into a new disposable VM instead.
+```text
+Check           State Detail
+-----           ----- ------
+ini:parse       Pass  Parsed cleanly: 4 section(s), no dropped lines.
+general:name    Pass  Appliance name 'uag-lab'.
+general:nics    Pass  deploymentOption resolves to 1 NIC(s).
+network:nic0    Pass  NIC 0 STATICV4 192.0.2.20 netmask 255.255.255.0.
+network:gateway Pass  Default gateway 192.0.2.1.
+network:dns     Pass  DNS 192.0.2.53.
+security:ssh    Pass  SSH is disabled on the appliance; use the console.
+provider        Pass  Target: Proxmox VE (community, native over SSH/SCP) [Native, Community-experimental].
+preflight       Skip  -Local was given, so the platform was not contacted.
+```
 
-The observed initialization sequence was:
+Drop `-Local` and it also connects to the node and checks storages, the `snippets`
+content type, bridges, VMID collisions and free space. When something is wrong it tells
+you the fix, not just the problem:
+
+```text
+[FAIL] storage:snippets         Storage 'local-lvm' does not allow the 'snippets' content type (declares: rootdir, images).
+       -> Run on the node, preserving the existing types: pvesm set local-lvm --content rootdir,images,snippets
+```
+
+### `Get-UagProvider -Name Proxmox -Capability` — no capability is overstated
+
+```text
+Capability          State
+----------          -----
+Connect             Implemented
+DiscoverCapability  Implemented
+TestPrerequisite    Implemented
+StageImageQcow2     Implemented
+ConvertVmdk         Untested
+ImportOva           Untested
+ApplyConfiguration  Implemented
+NewAppliance        Implemented
+StartAppliance      Implemented
+GetTaskStatus       Implemented
+TestHealth          Implemented
+RemoveOwnedResource Implemented
+MultiNic            Untested
+ResizeDisk          Untested
+StaticIPv4          Implemented
+StaticIPv6          NotSupported
+DhcpIPv4            Untested
+WhatIf              Implemented
+Vlan                Implemented
+VlanAccess          Implemented
+VlanTrunk           Untested
+Upgrade             NotSupported
+```
+
+`Untested` is enforced, not decorative: the tool refuses such a stage unless you pass
+`-AcceptUntested`, and warns when you do.
+
+### Screenshots
+
+Screenshots of a real deployment belong to a real lab, so this repository does not ship
+invented ones. [`docs/screenshots/README.md`](docs/screenshots/README.md) lists the eight
+screens worth capturing, with the exact command for each, and
+`scripts/New-Screenshots.ps1` writes the transcripts for the ones that need no lab.
+Captured images are referenced from [`docs/proxmox-guide.md`](docs/proxmox-guide.md).
+
+---
+
+## How a Proxmox deployment runs
 
 ```mermaid
 flowchart TD
-    A[Proxmox KVM VM] --> B[SMBIOS: RedHat / OpenShift]
-    B --> C[UAG platform detection]
-    C --> D[Bundled cloud-init installation]
-    D --> E[NoCloud seed ISO: cidata]
-    E --> F[UAG key-value deployment payload]
-    F --> G[Native UAG first-boot provisioning]
-    G --> H[Cloud-init disabled after provisioning]
+    A[INI file] --> B[Import-UagIni<br/>vendor-compatible parse]
+    B --> C{settingsJSON?}
+    C -->|vendor bundle available| D[New-UagSettingsJson<br/>child process, Omnissa module]
+    C -->|-WithoutSettingsJson| E[network + passwords only]
+    D --> F[New-UagUserData<br/>#cloud-config seed]
+    E --> F
+    F --> G[ssh: pveversion, pvesm status,<br/>storage.cfg, ip -br link, pvesh]
+    G --> H[Plan: VMID, storages, NICs, VLAN, SMBIOS]
+    H --> I[Preflight: fail closed]
+    I -->|any failure| X[Stop. Nothing changed.]
+    I -->|-WhatIf| Y[Report the plan. Nothing changed.]
+    I -->|ok| J[scp: QCOW2 to stagingDir<br/>skipped if SHA-256 already matches]
+    J --> K[scp: seed to snippets, mode 600<br/>digest verified on the node]
+    K --> L[ssh: qm create --smbios1 ...<br/>qm set --scsi0 import-from<br/>qm set --ide2 cloudinit --cicustom<br/>qm cloudinit update]
+    L --> M[ssh: qm config, assert SMBIOS,<br/>seed and VLAN tag]
+    M -->|mismatch| X
+    M --> N[ssh: qm start]
+    N --> O[Health: qm status, guest agent,<br/>Admin UI TLS from this workstation]
 ```
 
-After boot, verify inside the appliance:
+The seed is uploaded **before** the VM exists, because cloud-init is read on the first
+boot of a never-booted disk. The VLAN tag and the SMBIOS identification are asserted from
+`qm config` before anything starts: if either is wrong the deployment stops rather than
+booting a gateway onto the wrong network.
 
-```bash
-systemd-detect-virt
-dmidecode -s system-manufacturer
-dmidecode -s system-product-name
-dmesg | grep -i openshift
+### The Proxmox SMBIOS workaround
+
+A generic KVM guest makes UAG take its **AWS** initialisation path, and provisioning
+fails. Presenting the OpenShift DMI strings through Proxmox SMBIOS type 1 makes UAG
+select its KubeVirt/OpenShift cloud-init path — which is what a NoCloud seed actually
+provides:
+
+```ini
+smbios1=manufacturer=RedHat,product=OpenShift
 ```
 
-Expected: `kvm`, `RedHat`, `OpenShift`, and a kernel DMI line containing `RedHat OpenShift`. This identification alone is not proof of successful provisioning; complete the validation below. In the successful test, the NoCloud datasource was `/dev/sr0`, and the native UAG mechanism applied the settings and disabled cloud-init afterward.
+This is a platform-detection workaround for a lab. It does **not** make Proxmox an
+OpenShift platform and this project does not claim that it does. It must be in place
+before the first boot of a fresh disk; changing it after a failed attempt is not the same
+as starting clean. Full detail in [`docs/proxmox-guide.md`](docs/proxmox-guide.md).
 
-## Prerequisites
+---
 
-- Disposable isolated lab, Proxmox VE 9.2.2, Python 3, root on node, adequate RAM and storage.
-- Original UAG 26.09.1 standalone QCOW2 and matching Omnissa deployment bundle obtained separately from the vendor. Neither is redistributed here.
-- Trusted Windows workstation with PowerShell and original extracted `uagdeploy.psm1` (keep vendor bundle intact).
-- Isolated bridge (example vmbr10), storage supporting VM images/cloud-init and directory storage supporting snippets. Verify IP uniqueness before boot. Example IPs are documentation-only and must be replaced.
+## Hyper-V: VLAN without touching Hyper-V Manager
 
-## 0. Prepare the lab (Proxmox shell)
+```ini
+[General]
+name=uag-hv-01
+deploymentOption=twonic
+source=C:\UAGs\euc-unified-access-gateway-26.09.1.0-..._OVF10.vhdx
+ds=E:\Hyper-V\Virtual Hard Disks
 
-Run these commands as root. The example assumes an existing isolated `vmbr10` bridge; create it in Node > System > Network if absent, with no physical ports or uplink. Do not change the management bridge.
+[HyperV]
+switch0=Trunk-Switch
+vlan0=100                 ; applied before the first boot, then read back and asserted
+switch1=Trunk-Switch
+vlan1=200
 
-```bash
-pveversion
-python3 --version
-pvesm status
-qm list
-free -h
-ip -br link
-ip link show vmbr10
-install -d -m 700 /root/uag-deploy
+[Orchestrator]
+provider=HyperV
+hyperVMode=native         ; native = this tool creates the VM and sets the VLAN
+                          ; delegated = Omnissa uagdeployhv.ps1, which sets NO VLAN
 ```
-
-Enable snippets on `local` via Datacenter > Storage > local > Edit, retaining all existing content types. The following CLI example is only for a storage whose existing content types are exactly `iso,vztmpl,backup`; otherwise preserve the actual list and append `snippets`.
-
-```bash
-cat /etc/pve/storage.cfg
-pvesm set local --content iso,vztmpl,backup,snippets
-mkdir -p /var/lib/vz/snippets
-```
-
-## 1. Generate seed on workstation
-
-Open PowerShell in the extracted repository directory (example below; adjust paths). Keep the vendor bundle extracted separately.
 
 ```powershell
-Set-Location C:\Temp\uag-proxmox-lab
-Get-ChildItem -Force
-Test-Path C:\uagdeploy\uagdeploy.psm1
-notepad .\uag-lab.ini
+Invoke-UagDeployment -Path .\hyperv-vlan.ini -Wait -AcceptUntested
 ```
 
-Edit `uag-lab.ini` for your isolated network. Keep one NIC and SSH disabled. Use a private directory with restrictive Windows ACLs before generating the file. Enter unique lab passwords meeting UAG complexity requirements when prompted.
+Run it on the Hyper-V host, elevated. Trunk mode (`vlanMode0=trunk`,
+`trunkVlanList0=100,200,220-230`, `nativeVlanId0=100`) is also supported, though UAG does
+not create tagged interfaces from its INI settings, so access mode is almost always what
+you want. See [`docs/hyperv-vlan-guide.md`](docs/hyperv-vlan-guide.md) and
+[`examples/hyperv-vlan.ini`](examples/hyperv-vlan.ini).
+
+**The native Hyper-V path has not yet been run against a real Hyper-V host**, which is
+why every one of its capabilities is declared `Untested` and `-AcceptUntested` is
+required. Use a disposable lab and please report what happens.
+
+---
+
+## Ten appliances from one CSV
+
+One template holds what the appliances share; the CSV holds only what differs.
+
+`examples/batch/appliances.csv`:
+
+```csv
+name,vmid,ip0,bridge0,tags
+uag-lab-01,911,192.0.2.101,vmbr10,uag;batch;site-a
+uag-lab-02,912,192.0.2.102,vmbr10,uag;batch;site-a
+...
+uag-lab-10,920,192.0.2.110,vmbr11,uag;batch;site-b
+```
 
 ```powershell
-.\New-UagUserData.ps1 -IniFile .\uag-lab.ini -VendorModule C:\uagdeploy\uagdeploy.psm1 -OutputFile .\uag-901.yaml
+Import-UagApplianceCsv -Path .\examples\batch\appliances.csv `
+                       -Template .\examples\batch\template.ini `
+                       -OutputDirectory .\examples\batch\generated -Validate -Force
 ```
-
-The script calls the vendor module to produce settingsJSON and wraps the key/value data in NoCloud YAML, writing to `/var/lib/cloud/instances/user-data.txt`. Vendor escaping is preserved. This is a limited generator, not a replacement for all vendor validation. The YAML contains plaintext secrets. Never commit it, print it, or share it. Use encrypted transfer to a private root-owned directory on the Proxmox host.
-
-### Transfer files (Windows PowerShell)
-
-Replace `pve-lab` with the actual Proxmox hostname or IP and the QCOW2 path with your downloaded image. Verify the SSH host key. The target private directory must already exist (step 0).
 
 ```powershell
-scp .\deploy.py .\uag-901.yaml root@pve-lab:/root/uag-deploy/
-scp C:\uagdeploy\uag.qcow2 root@pve-lab:/root/uag-deploy/uag.qcow2
+Invoke-UagBatchDeployment -Path .\examples\batch\generated -WhatIf
 ```
 
-## 2. Deploy on Proxmox
-
-Enable snippets on the chosen directory storage using the Proxmox UI, preserving existing content types. Example assumes `local` maps to `/var/lib/vz` and `local-lvm` supports disks. Transfer deploy.py, YAML and QCOW2 separately to `/root/uag-deploy`.
-
-```bash
-chmod 700 /root/uag-deploy
-mkdir -p /var/lib/vz/snippets
-install -m 600 /root/uag-deploy/uag-901.yaml /var/lib/vz/snippets/uag-901.yaml
-cd /root/uag-deploy
-chmod 600 uag-901.yaml
-qemu-img info uag.qcow2
-qemu-img check uag.qcow2
-pvesm path local:snippets/uag-901.yaml
-python3 deploy.py --vmid 901 --name uag-lab --image /root/uag-deploy/uag.qcow2 --storage local-lvm --snippet local:snippets/uag-901.yaml --nic vmbr10
+```powershell
+Invoke-UagBatchDeployment -Path .\examples\batch\generated -Mode Parallel -MaxConcurrency 2 -Start
 ```
 
-Default is dry-run. Review the commands and repeat with `--apply` to create a stopped VM. Existing VMIDs are refused. No automatic rollback/deletion; inspect partial deployments before cleanup. Review `qm config 901` and confirm `smbios1: manufacturer=RedHat,product=OpenShift` before first boot, ensure the bridge is isolated, then `qm start 901`. Do not reuse a previously initialized disk. `--start` is optional with `--apply` but manual start is preferred. Do not run two appliances with the same IP.
+Everything that needs you happens once, up front: validate every definition, preflight
+every appliance, then ask for the passwords and build every seed. After that the run is
+unattended. The image is uploaded once; appliances two to ten find it already staged with
+a matching SHA-256 and skip the transfer.
 
-### Apply and inspect before first boot
+`-Mode Parallel` runs in waves of `-MaxConcurrency`. `-OnError Stop` means *schedule no
+further waves* — PowerShell cannot cancel work already dispatched, and the tool says so
+rather than pretending otherwise. `-SkipSucceeded` resumes an interrupted batch.
 
-```bash
-python3 deploy.py --vmid 901 --name uag-lab --image /root/uag-deploy/uag.qcow2 --storage local-lvm --snippet local:snippets/uag-901.yaml --nic vmbr10 --apply
-qm config 901
-qm config 901 | grep '^smbios1:'
-qm start 901
+---
+
+## Command reference
+
+| Command | What it is for |
+| --- | --- |
+| `Import-UagIni` / `Export-UagIni` | Read and write vendor-compatible INI, lossless, comments preserved |
+| `Get-UagSetting` / `Set-UagSetting` | Read or change one setting |
+| `Merge-UagConfiguration` | Layer project defaults < template < appliance overrides |
+| `Get-UagEffectiveConfiguration` | One redacted row per setting, with provenance |
+| `Get-UagProvider` | Per-platform capability matrix and support status |
+| `New-UagSettingsJson` | Build settingsJSON with the Omnissa module, in a child process |
+| `New-UagUserData` | Build the cloud-init seed |
+| `Register-UagImage` / `Get-UagImage` / `Remove-UagImage` | Local image catalog with checksums |
+| `Import-UagImage` | Stage an image onto a Proxmox node, nothing else |
+| `Register-UagHostKey` | Record a node's SSH host key after showing its fingerprint |
+| `New-UagSshTarget` / `Invoke-UagSshCommand` / `Copy-UagFileToTarget` | The SSH/SCP transport, usable directly |
+| `Test-UagConfiguration` | Parse report, local validation, platform preflight |
+| `Invoke-UagDeployment` | Deploy one appliance, end to end |
+| `Invoke-UagBatchDeployment` | Deploy many, sequential or bounded parallel |
+| `Import-UagApplianceCsv` | Generate one INI per CSV row from a template |
+| `Test-UagHealth` | VM state, guest agent, Admin UI TLS, what is still unverified |
+| `Get-UagDeploymentState` | Redacted history of every run, for retry and reconciliation |
+| `Remove-UagDeployment` | Remove exactly what one job created, nothing else |
+| `Get-UagLogPath` / `Protect-UagSecretString` | The audit log, and the redactor it uses |
+
+Every command has full help:
+
+```powershell
+Get-Help Invoke-UagDeployment -Full
 ```
 
-### Alternative: complete manual deployment (without Python)
+---
 
-Use this instead of the Python deployment, not in addition to it. VMID 901 must be unused cluster-wide; the seed must already exist as above. The following commands reproduce the observed successful VM settings.
+## Documentation
 
-```bash
-qm create 901 --name uag-lab --cores 2 --memory 4096 --cpu host --bios seabios --scsihw virtio-scsi-single --ostype l26 --agent 1 --net0 virtio,bridge=vmbr10 --smbios1 manufacturer=RedHat,product=OpenShift
-qm set 901 --scsi0 local-lvm:0,import-from=/root/uag-deploy/uag.qcow2
-qm set 901 --ide2 local-lvm:cloudinit --citype nocloud --cicustom user=local:snippets/uag-901.yaml --boot order=scsi0
-qm cloudinit update 901
-qm config 901
-qm config 901 | grep '^smbios1:'
+| Document | Contents |
+| --- | --- |
+| [docs/quickstart.md](docs/quickstart.md) | First deployment in ten minutes |
+| [docs/dependencies.md](docs/dependencies.md) | What you need per platform, and what this project deliberately avoids |
+| [docs/architecture.md](docs/architecture.md) | Module layout, provider contract, design decisions |
+| [docs/providers.md](docs/providers.md) | Every platform: mechanism, capabilities, limits |
+| [docs/ini-reference.md](docs/ini-reference.md) | Every INI key this tool reads, and which it does not |
+| [docs/proxmox-guide.md](docs/proxmox-guide.md) | Proxmox step by step, including the manual equivalent |
+| [docs/hyperv-vlan-guide.md](docs/hyperv-vlan-guide.md) | Hyper-V VLAN, native vs delegated |
+| [docs/lab-validation.md](docs/lab-validation.md) | How to verify a deployment really worked |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms, causes, fixes |
+| [docs/screenshots/README.md](docs/screenshots/README.md) | Which screens to capture, and how |
+| [SECURITY.md](SECURITY.md) | Secret handling, threat model, known risks |
+| [ROADMAP.md](ROADMAP.md) | What is planned and what is deliberately out of scope |
+| [CHANGELOG.md](CHANGELOG.md) | Release history |
+
+---
+
+## Download a release package
+
+```powershell
+.\scripts\Build-Release.ps1
 ```
 
-Optional seed verification before starting (specific to the example LVM-thin storage):
+Produces `dist/UagOrchestrator-<version>.zip` with the module, examples, docs and
+scripts, plus a `SHA256SUMS.txt`. Unzip it anywhere and run `Start-Uag.ps1`; no vendor
+image or vendor script is included, by design. Prebuilt packages are attached to the
+GitHub releases.
 
-```bash
-mkdir -p /mnt/uag-cloudinit
-mount -t iso9660 -o ro /dev/pve/vm-901-cloudinit /mnt/uag-cloudinit
-cmp -s /mnt/uag-cloudinit/user-data /var/lib/vz/snippets/uag-901.yaml && echo MATCH || echo MISMATCH
-umount /mnt/uag-cloudinit
-qm start 901
+## No workstation? Import on the node
+
+For experimental verification it is often easier to drive the import on the Proxmox node
+itself. `scripts/proxmox/uag-import.sh` is the same command sequence in one auditable
+bash file, with **no dependencies beyond Proxmox VE** — no Python, no PowerShell, no
+network access of its own.
+
+```powershell
+scp .\scripts\proxmox\uag-import.sh root@pve-lab:/root/
 ```
 
-Do not start if the comparison reports MISMATCH or mounting fails. Do not print user-data. The block device path is storage-specific; verify it first with `qm config 901` and `pvesm path local-lvm:vm-901-cloudinit`.
-
-## 3. Validate in console
-
-```bash
-systemd-detect-virt
-dmidecode -s system-product-name
-rpm -q cloud-init
-cloud-init status --long
-ip -br a
-ip route
-systemctl --failed --no-pager
-supervisorctl status
-ls -l /opt/omnissa/root/conf/firstboot.flag
-wc -c /opt/omnissa/gateway/conf/firstboot_error
-ss -lnt
+```powershell
+ssh root@pve-lab "bash /root/uag-import.sh --check"
 ```
 
-Expected: kvm, OpenShift, cloud-init installed and disabled by marker after successful provisioning, configured IPv4, firstboot flag and empty firstboot_error. Validate root console login and admin login at `https://<lab-ip>:9443/admin/` from an authorized lab client. Verify certificate identity before entering credentials. Reboot and repeat checks. A disabled health status with no Edge Services configured is not proof of a healthy production gateway. Do not enable cloud-init again or reset firstboot flags blindly.
+It runs the same preflight, the same `qm` sequence, the same read-back assertion of the
+SMBIOS identification and the VLAN tag, and the same refusal to overwrite an existing VM
+or an image it did not place. It does **not** build the cloud-init seed — only the Omnissa
+module can produce `settingsJSON` — so generate that with `New-UagUserData`, copy it over,
+and point the script at it. `--dry-run`, `--check` and `--help` work as you would expect.
 
-## 4. Reboot and verify persistence
+## Run the tests
 
-From the appliance console:
-
-```bash
-reboot
+```powershell
+.\scripts\Invoke-Tests.ps1
 ```
 
-After logging back in through the console:
+224 Pester tests covering INI parsing and vendor quirks, payload construction, secret
+redaction, shell-injection safety against a real POSIX shell, provider planning and
+preflight, the full Proxmox deployment sequence against a fake node, Hyper-V VLAN
+ordering, CSV fan-out and cleanup scoping. **Every one of them runs against mocks.** They
+prove the logic; they do not prove the tool works against your hypervisor. That is what
+[docs/lab-validation.md](docs/lab-validation.md) is for.
 
-```bash
-hostname
-uptime
-ip -br a
-ip route
-systemctl --failed --no-pager
-supervisorctl status
-cloud-init status --long
-ss -lnt
-```
+---
 
-From the Proxmox node:
+## Limitations, stated plainly
 
-```bash
-qm status 901
-qm agent 901 ping
-qm agent 901 network-get-interfaces
-```
+- **Nothing in this repository has been verified end to end against a real platform by
+  automated test.** The Proxmox procedure it automates was performed by hand once, on
+  Proxmox VE 9.2.2 with UAG 26.09.1. The native Hyper-V provider has never run on a real
+  host. Treat every first run as a lab experiment.
+- **Proxmox is not supported by Omnissa.** The SMBIOS workaround is deliberate platform
+  misidentification for a lab.
+- **IPv6 is not available over a cloud-init seed.** No Omnissa cloud-init script sends
+  IPv6 addresses, so Proxmox, Nutanix and OpenShift get IPv4 only. vSphere handles all
+  address modes through OVF properties.
+- **Edge services, certificates and authentication methods need the Omnissa bundle**,
+  because only its module can build `settingsJSON`. Without it, `-WithoutSettingsJson`
+  gives you a booting appliance with networking and passwords, which you then configure
+  in the Admin UI.
+- **Multi-NIC on Proxmox and everything on native Hyper-V are `Untested`.**
+- **No upgrade path.** Deploy a new appliance; do not reuse an initialised disk.
+- **A healthy Admin UI is not a healthy gateway.** The health checks prove the VM runs
+  and the Admin UI answers. Nothing here proves an edge service works.
+- **No secure deletion.** Thin-provisioned storage, snapshots and backups retain data
+  after a cleanup.
+- **No GUI yet.** Everything is PowerShell. See [ROADMAP.md](ROADMAP.md).
 
-Repeat Admin UI login from an authorized client on the isolated lab network. If provisioning fails, collect local diagnostics without publishing unredacted logs:
+## Contributing
 
-```bash
-journalctl -b -u uag_sysconfig.service --no-pager
-journalctl -b -u logrotate.service --no-pager
-journalctl -b -u systemd-firstboot.service --no-pager
-```
+Lab reports are the most valuable contribution: which platform, which UAG release, what
+worked, what did not, with logs redacted. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Security and cleanup
-
-Do not enable root SSH/password authentication merely to run these checks; use console. Restrict management access, rotate lab passwords, and protect seed ISO, snippets, backups and cloud-init caches as sensitive. After validation, assess seed detachment on a disposable VM and remove redundant secret copies securely (thin storage and backups may retain data). Do not delete guest provisioning files without understanding their lifecycle. Do not publish vendor binaries, modules, logs, credentials or real configuration. No FIPS or security integrity checks were bypassed by these scripts.
-
-## Files
-
-- `New-UagUserData.ps1`: workstation seed generator using the separately obtained vendor module.
-- `deploy.py`: Proxmox VM creation, import and NoCloud attachment, dry-run by default.
-- `uag-lab.ini`: example one-NIC IPv4 configuration.
-- `.gitignore`: excludes common secret and vendor artifacts; review every commit manually.
-
-Source observation: the supplied vendor OpenShift deployment script uses cloudInitNoCloud and the plural `/var/lib/cloud/instances/user-data.txt` path. No vendor source is included. All product names belong to their respective owners.
+Omnissa, Unified Access Gateway, Horizon and Workspace ONE are trademarks of Omnissa,
+LLC. Proxmox is a trademark of Proxmox Server Solutions GmbH. All other product names
+belong to their respective owners.

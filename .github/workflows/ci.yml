@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows is the supported platform; Linux runs too, which catches anything that
+        # assumed a Windows-only path or cmdlet.
+        os: [windows-latest, ubuntu-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the PowerShell version
+        shell: pwsh
+        run: $PSVersionTable | Format-List
+
+      - name: Cache the PowerShell modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/powershell/Modules
+            ~/Documents/PowerShell/Modules
+          key: ps-modules-${{ runner.os }}-pester5-analyzer
+
+      - name: Install Pester and PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          if (-not (Get-Module -ListAvailable Pester | Where-Object Version -ge '5.0')) {
+            Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          }
+
+      - name: Parse every script
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($file in Get-ChildItem -Path src, tests, scripts, Start-Uag.ps1 -Recurse -Filter *.ps1) {
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            if ($errors) {
+              $bad++
+              Write-Host "::error file=$($file.FullName)::$($errors[0].Message)"
+            }
+          }
+          if ($bad -gt 0) { throw "$bad file(s) failed to parse." }
+
+      - name: Import the module
+        shell: pwsh
+        run: |
+          Import-Module ./src/UagOrchestrator/UagOrchestrator.psd1 -Force -ErrorAction Stop
+          $commands = @(Get-Command -Module UagOrchestrator)
+          Write-Host "Imported $($commands.Count) commands."
+          # Every function the manifest exports must actually exist.
+          $manifest = Import-PowerShellDataFile ./src/UagOrchestrator/UagOrchestrator.psd1
+          $missing = @($manifest.FunctionsToExport | Where-Object { $_ -notin $commands.Name })
+          if ($missing.Count -gt 0) { throw "The manifest exports functions that do not exist: $($missing -join ', ')" }
+
+      - name: Check that every exported command has help and an example
+        shell: pwsh
+        run: |
+          Import-Module ./src/UagOrchestrator/UagOrchestrator.psd1 -Force
+          $bad = @()
+          foreach ($command in Get-Command -Module UagOrchestrator) {
+            $help = Get-Help $command.Name -ErrorAction SilentlyContinue
+            if (-not $help.Synopsis -or $help.Synopsis -match '^\s*$' -or $help.Synopsis -eq $command.Name) {
+              $bad += "$($command.Name): no synopsis"
+            }
+            if (-not $help.Examples.Example) { $bad += "$($command.Name): no example" }
+          }
+          if ($bad.Count -gt 0) {
+            $bad | ForEach-Object { Write-Host "::error::$_" }
+            throw "$($bad.Count) command(s) have incomplete help."
+          }
+          Write-Host 'Every exported command has a synopsis and at least one example.'
+
+      - name: Run the Pester suite
+        shell: pwsh
+        run: ./scripts/Invoke-Tests.ps1 -CI
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: test-results.xml
+          if-no-files-found: ignore
+
+  analyze:
+    name: PSScriptAnalyzer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+
+      - name: Analyze
+        shell: pwsh
+        run: |
+          # Every exclusion lives in PSScriptAnalyzerSettings.psd1 with the reason for it.
+          # The two properties those exclusions give up are re-checked by
+          # tests/Contract.Tests.ps1, which runs in the test job.
+          $findings = @(
+            Invoke-ScriptAnalyzer -Path ./src -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+            Invoke-ScriptAnalyzer -Path ./scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+            Invoke-ScriptAnalyzer -Path ./Start-Uag.ps1 -Settings ./PSScriptAnalyzerSettings.psd1
+          )
+
+          foreach ($finding in $findings) {
+            $level = if ($finding.Severity -eq 'Error') { 'error' } else { 'warning' }
+            Write-Host "::$level file=$($finding.ScriptName),line=$($finding.Line)::$($finding.RuleName): $($finding.Message)"
+          }
+
+          $errors = @($findings | Where-Object Severity -eq 'Error')
+          Write-Host "$($findings.Count) finding(s), $($errors.Count) of them errors."
+          if ($errors.Count -gt 0) { throw 'PSScriptAnalyzer reported errors.' }
+
+  examples:
+    name: Examples and documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate every shipped example
+        shell: pwsh
+        run: |
+          Import-Module ./src/UagOrchestrator/UagOrchestrator.psd1 -Force
+          $bad = 0
+          foreach ($file in Get-ChildItem ./examples -Filter *.ini -Recurse) {
+            $config = Import-UagIni -Path $file.FullName
+            if ($config.Warnings.Count -gt 0) {
+              $bad++
+              foreach ($warning in $config.Warnings) {
+                Write-Host "::error file=$($file.FullName)::$warning"
+              }
+            }
+          }
+          if ($bad -gt 0) { throw "$bad example(s) produced parser warnings. Examples are documentation." }
+          Write-Host 'Every example parses cleanly.'
+
+      - name: Check that no vendor artefact is committed
+        shell: pwsh
+        run: |
+          # This project redistributes no Omnissa image or script. See LICENSE-NOTICE.md.
+          $forbidden = @('*.qcow2', '*.vhdx', '*.ova', '*.vmdk', '*.pem', '*.key', '*.pfx', '*.p12', '*.kdbx')
+          $found = @()
+          foreach ($pattern in $forbidden) {
+            $found += Get-ChildItem -Path . -Recurse -File -Filter $pattern -ErrorAction SilentlyContinue |
+              Where-Object FullName -notmatch '[/\\]\.git[/\\]'
+          }
+          # uagdeploy*.psm1 would be the vendor module; our own module file is fine.
+          $found += Get-ChildItem -Path . -Recurse -File -Filter '*.psm1' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne 'UagOrchestrator.psm1' -and $_.FullName -notmatch '[/\\]\.git[/\\]' }
+
+          foreach ($file in $found) { Write-Host "::error file=$($file.FullName)::must not be committed" }
+          if ($found.Count -gt 0) { throw "$($found.Count) forbidden file(s) found." }
+          Write-Host 'No vendor artefact or secret-shaped file is committed.'
+
+      - name: Check that the documentation links resolve
+        shell: pwsh
+        run: |
+          $bad = @()
+          foreach ($file in Get-ChildItem -Path . -Recurse -Filter *.md -File |
+              Where-Object FullName -notmatch '[/\\]\.git[/\\]') {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            foreach ($match in [regex]::Matches($text, '\]\((?!https?://|#)([^)#]+)')) {
+              $target = $match.Groups[1].Value.Trim()
+              $resolved = Join-Path (Split-Path -Parent $file.FullName) $target
+              if (-not (Test-Path -LiteralPath $resolved)) {
+                $bad += "$($file.Name) -> $target"
+                Write-Host "::error file=$($file.FullName)::broken link: $target"
+              }
+            }
+          }
+          if ($bad.Count -gt 0) { throw "$($bad.Count) broken documentation link(s)." }
+          Write-Host 'Every relative documentation link resolves.'
+
+  package:
+    name: Release package
+    runs-on: windows-latest
+    needs: [test, analyze, examples]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Pester
+        shell: pwsh
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+
+      - name: Build
+        shell: pwsh
+        run: ./scripts/Build-Release.ps1 -Force
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: UagOrchestrator-package
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

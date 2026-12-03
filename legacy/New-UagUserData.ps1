@@ -1,3 +1,5 @@
+#Requires -Version 7.2
+#Requires -PSEdition Core
 # Requires the original Omnissa module from the same UAG release.
 param([Parameter(Mandatory)][string]$IniFile,[Parameter(Mandatory)][string]$VendorModule,[Parameter(Mandatory)][string]$OutputFile)
 $ErrorActionPreference='Stop'
