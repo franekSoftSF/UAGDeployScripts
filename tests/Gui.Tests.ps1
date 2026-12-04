@@ -238,6 +238,38 @@ Describe 'GUI source: closures' {
         $offenders | Should -BeNullOrEmpty
     }
 
+    It 'never reads $script: inside a closed block' {
+        # A block closed with GetNewClosure gets its own script scope, so $script:X
+        # inside one reads $null however plainly it is written. That is how the theme
+        # button came to throw 'Cannot bind argument to parameter Window because it is
+        # null' the first time anybody clicked it, and how a re-entrancy guard came to
+        # be permanently open without anyone noticing.
+        #
+        # A closed handler calls a function instead; a function body runs in module
+        # scope wherever it is invoked from.
+        $offenders = @()
+        foreach ($file in $script:GuiScripts) {
+            $relative = $file.FullName.Substring($script:GuiRoot.Length + 1).Replace('\', '/')
+            $parsed = Get-GuiAst -Path $file.FullName
+
+            $closures = $parsed.Ast.FindAll({
+                    $args[0] -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
+                    $args[0].Member.Value -eq 'GetNewClosure'
+                }, $true)
+
+            foreach ($closure in $closures) {
+                $reads = $closure.Expression.FindAll({
+                        $args[0] -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                        $args[0].VariablePath.IsScript
+                    }, $true)
+                foreach ($read in $reads) {
+                    $offenders += "$relative`:$($read.Extent.StartLineNumber) $($read.Extent.Text)"
+                }
+            }
+        }
+        $offenders | Should -BeNullOrEmpty -Because 'a closed block has its own script scope, so this reads $null at runtime'
+    }
+
     It 'uses GetNewClosure on a loop variable only in the navigation wiring' {
         # One place legitimately needs it for a loop variable: the nav buttons. If a
         # second appears, the rule in UiHost.ps1 needs re-reading, not copying.
@@ -502,6 +534,70 @@ Describe 'GUI shell' -Skip:(-not $script:IsSta) {
         It 'clears the error once a screen loads again' {
             Show-UiView -Key 'Settings'
             Get-UiViewError -Key 'Settings' | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'the handlers, actually invoked' {
+        # Building a screen does not run its event handlers, so every test above this
+        # point passed while the theme button threw on click. These press the controls.
+
+        BeforeAll {
+            $script:ThemeButton = Get-UiControl -Root $script:Window -Name 'ThemeButton'
+
+            function Invoke-TestClick {
+                param($Button)
+                $Button.RaiseEvent([System.Windows.RoutedEventArgs]::new(
+                        [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            }
+        }
+
+        It 'switches theme when the theme button is clicked' {
+            Set-UiTheme -Window $script:Window -Theme 'Dark'
+            Invoke-TestClick -Button $script:ThemeButton
+            (Get-UiTheme) | Should -Be 'Light'
+
+            Invoke-TestClick -Button $script:ThemeButton
+            (Get-UiTheme) | Should -Be 'Dark'
+        }
+
+        It 'keeps the palette resolving after a click-driven switch' {
+            Invoke-TestClick -Button $script:ThemeButton
+            $script:Window.TryFindResource('Surface') | Should -Not -BeNullOrEmpty
+            $script:Window.TryFindResource('StateFail') | Should -Not -BeNullOrEmpty
+        }
+
+        It 'offers the other theme on the button, not the current one' {
+            Set-UiTheme -Window $script:Window -Theme 'Dark'
+            Invoke-TestClick -Button $script:ThemeButton       # -> Light
+            $script:ThemeButton.Content | Should -Be 'Dark'
+            Invoke-TestClick -Button $script:ThemeButton       # -> Dark
+            $script:ThemeButton.Content | Should -Be 'Light'
+        }
+
+        It 'shows <_> when its navigation button is checked' -ForEach @(
+            'ImageLibrary', 'Appliances', 'History', 'Settings', 'Hypervisors') {
+
+            $button = Get-UiControl -Root $script:Window -Name "Nav$_"
+            $button.IsChecked = $true
+
+            Get-UiViewError -Key $_ | Should -BeNullOrEmpty
+            $instance = Get-UiViewInstance -Key $_
+            $instance | Should -Not -BeNullOrEmpty
+            (Get-UiControl -Root $script:Window -Name 'ViewHost').Content |
+                Should -Be $instance.Root
+        }
+
+        It 'does not re-enter when Show-UiView checks the button itself' {
+            # Show-UiView sets IsChecked to keep the sidebar in step, which fires
+            # Checked, which would call Show-UiView again. The guard that stops that is
+            # read through a function because as $script: it was always $null.
+            InModuleScope UagGui { Test-UiShellNavigating | Should -BeFalse }
+
+            Show-UiView -Key 'Settings'
+            (Get-UiControl -Root $script:Window -Name 'NavSettings').IsChecked | Should -BeTrue
+            Get-UiViewError -Key 'Settings' | Should -BeNullOrEmpty
+
+            InModuleScope UagGui { Test-UiShellNavigating | Should -BeFalse }
         }
     }
 

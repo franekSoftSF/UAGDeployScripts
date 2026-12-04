@@ -4,6 +4,42 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This p
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
 public surface may still change.
 
+## [0.4.2] — 2026-12-04
+
+### Fixed
+
+- **The theme button threw on click.** `Set-UiTheme -Window $script:ShellWindow` inside
+  the handler bound `$null`, so switching theme failed with "Cannot bind argument to
+  parameter Window because it is null".
+
+  The cause is a property of `GetNewClosure()` that the project's own closure rule did
+  not state: **a closed block gets its own script scope**, so `$script:Anything` inside
+  one reads `$null` however plainly it is written, while the module holds the real value.
+  Measured, not inferred — the probe is in the commit message.
+
+  Handlers now call `Get-UiShellWindow` and `Test-UiShellNavigating`. A function body
+  runs in module scope wherever it is invoked from.
+
+- **The navigation re-entrancy guard was permanently open**, the same bug without the
+  exception: `$script:ShellNavigating` read `$null` in the handler, so `-not $null` was
+  always true and the guard never stopped the re-entrant call it exists to stop. It
+  failed open rather than throwing, which is why nothing noticed.
+
+- The closure rule in `src/GUI/Lib/UiHost.ps1` now states this, with the measurement.
+
+### Added — tests that press the controls
+
+Every earlier test built screens and passed while the theme button was broken, because
+**building a screen does not run its handlers**. Two new kinds of test close that:
+
+- the theme button is clicked, twice, and the theme, the palette and the button's own
+  label are checked after each click; every navigation button is checked and the view
+  host verified;
+- a static pass over the interface source fails on any `$script:` read inside a closed
+  block.
+
+Re-introducing the bug fails four of them, which is how I know they work.
+
 ## [0.4.1] — 2026-12-04
 
 ### Fixed

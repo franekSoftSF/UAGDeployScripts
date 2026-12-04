@@ -38,6 +38,24 @@
 
         The navigation wiring in Shell.ps1 is the only place in this GUI that needs it,
         and it is marked there. tests/Gui.Tests.ps1 asserts no other use appears.
+
+      * And the part of that rule learned the expensive way: a closed block ALSO gets its
+        own script scope, so `$script:Anything` inside one reads $null.
+
+            # inside the module, where $script:ShellWindow holds a real Window
+            { $script:ShellWindow }.GetNewClosure()   -> $null
+            { $script:ShellWindow }                   -> the Window
+
+        That is not a variable the closure forgot to capture; it is a different script
+        scope. The symptom was 'Cannot bind argument to parameter Window because it is
+        null', thrown the first time anybody clicked the theme button - and the matching
+        silent case, a re-entrancy guard that read $null and was therefore always open.
+
+        So a closed handler never reads $script:. It calls a function instead
+        (Get-UiShellWindow, Test-UiShellNavigating), because a function body runs in
+        module scope wherever it is invoked from. tests/Gui.Tests.ps1 asserts this, and
+        also clicks the controls, which is the only way this class of bug shows up at
+        all: building a screen does not run its handlers.
 #>
 
 Set-StrictMode -Version 3.0

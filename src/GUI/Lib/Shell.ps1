@@ -238,9 +238,15 @@ function Initialize-UiShell {
     }.GetNewClosure()
     & $setThemeLabel
 
+    # Get-UiShellWindow, not $script:ShellWindow. GetNewClosure gives the block its own
+    # script scope, so a $script: read inside a closed handler resolves against that -
+    # and gets $null - while the module itself holds the real value. This threw
+    # 'Cannot bind argument to parameter Window because it is null' the moment anyone
+    # clicked the button. A function call has no such problem: it runs in module scope
+    # wherever it is called from.
     $themeButton.Add_Click({
             $next = if ((Get-UiTheme) -eq 'Dark') { 'Light' } else { 'Dark' }
-            Set-UiTheme -Window $script:ShellWindow -Theme $next
+            Set-UiTheme -Window (Get-UiShellWindow) -Theme $next
             & $setThemeLabel
         }.GetNewClosure())
 
@@ -254,8 +260,12 @@ function Initialize-UiShell {
         # variable, so a plain block would capture the variable rather than its value and
         # every button would show the last view. See the rule in UiHost.ps1.
         $viewKey = $entry.Key
+        # Test-UiShellNavigating for the same reason as above. Read as $script: here it
+        # was always $null, so the guard was always true: it never actually stopped the
+        # re-entrant call it exists to stop. It failed open rather than throwing, which
+        # is why nothing noticed.
         $button.Add_Checked({
-                if (-not $script:ShellNavigating) { Show-UiView -Key $viewKey }
+                if (-not (Test-UiShellNavigating)) { Show-UiView -Key $viewKey }
             }.GetNewClosure())
     }
 
@@ -311,6 +321,39 @@ function Get-UiViewError {
 
     if (-not $script:ShellViews.Contains($Key)) { throw "No view registered as '$Key'." }
     return $script:ShellViews[$Key].Error
+}
+
+function Get-UiShellWindow {
+    <#
+    .SYNOPSIS
+        The shell window, for code that cannot read module scope directly.
+
+    .DESCRIPTION
+        Exists because a script block closed with GetNewClosure gets its own script
+        scope: $script:ShellWindow inside such a block is $null, however plainly it is
+        written. Event handlers are all closed blocks, so they ask for the window instead
+        of reading it. See the closure rule in UiHost.ps1.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Windows.Window])]
+    param()
+    return $script:ShellWindow
+}
+
+function Test-UiShellNavigating {
+    <#
+    .SYNOPSIS
+        True while Show-UiView is checking a navigation button itself.
+
+    .DESCRIPTION
+        The re-entrancy guard, read through a function for the same reason as
+        Get-UiShellWindow: as $script: inside a closed handler it was always $null, so
+        the guard was always open.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    return [bool]$script:ShellNavigating
 }
 
 function Get-UiShellContext {
