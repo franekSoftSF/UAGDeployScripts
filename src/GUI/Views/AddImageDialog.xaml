@@ -88,8 +88,23 @@
                        Foreground="{DynamicResource Text}" />
         </Border>
 
+        <!-- Two bars, not one with its mode switched: hashing has no known end and
+             downloading does, and a bar that silently changes meaning is harder to read
+             than two that each mean one thing. -->
         <ProgressBar x:Name="BusyBar" Style="{DynamicResource BusyBar}"
                      Margin="0,0,0,14" Visibility="Collapsed" />
+
+        <StackPanel x:Name="DownloadPanel" Margin="0,0,0,14" Visibility="Collapsed">
+            <ProgressBar x:Name="DownloadBar" Style="{DynamicResource ProgressBarStyle}" />
+            <Grid Margin="0,4,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="DownloadDetail" Grid.Column="0" Style="{DynamicResource SmallMutedText}" />
+                <TextBlock x:Name="DownloadPercent" Grid.Column="1" Style="{DynamicResource SmallMutedText}" />
+            </Grid>
+        </StackPanel>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
             <Button x:Name="CancelButton" Style="{DynamicResource SecondaryButton}"

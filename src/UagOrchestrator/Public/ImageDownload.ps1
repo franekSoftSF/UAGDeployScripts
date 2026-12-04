@@ -124,8 +124,12 @@ function Save-UagImage {
 
     .PARAMETER OnProgress
         Called with a progress object as it goes: BytesRead, TotalBytes, Percent,
-        BytesPerSecond. Used by the desktop interface; on the command line a progress bar
-        is shown instead.
+        BytesPerSecond. Anything the callback returns is discarded.
+
+        Progress is also written to the Information stream, tagged
+        'UagDownloadProgress', which is how a caller running this in a background
+        runspace reads it without a callback at all. On the command line a progress bar
+        is shown when no callback is given.
 
     .EXAMPLE
         Save-UagImage -Uri https://artifacts.corp.example/uag/uag-26.09.1.qcow2 `
@@ -296,14 +300,27 @@ function Save-UagImage {
                     $rate = if ($elapsed -gt 0) { ($read - $existingBytes) / $elapsed } else { 0 }
                     $percent = if ($total) { [math]::Round(100 * $read / $total, 1) } else { $null }
 
+                    $progress = [pscustomobject]@{
+                        PSTypeName     = 'Uag.DownloadProgress'
+                        BytesRead      = $read
+                        TotalBytes     = $total
+                        Percent        = $percent
+                        BytesPerSecond = [int64]$rate
+                    }
+
+                    # The Information stream, not the output stream. A caller that runs
+                    # this in a background runspace reads Streams.Information and gets
+                    # progress without it ever touching the pipeline - which is the whole
+                    # point, because a callback that writes to the pipeline is written
+                    # into whatever assigned this function's result. Register-UagImage
+                    # does exactly that, and did exactly that.
+                    Write-Information -MessageData $progress -Tags 'UagDownloadProgress'
+
                     if ($OnProgress) {
-                        & $OnProgress ([pscustomobject]@{
-                                PSTypeName     = 'Uag.DownloadProgress'
-                                BytesRead      = $read
-                                TotalBytes     = $total
-                                Percent        = $percent
-                                BytesPerSecond = [int64]$rate
-                            })
+                        # Suppressed: a callback is for side effects, and anything it
+                        # happens to return must not become part of this command's
+                        # output. That is the same bug, one level out.
+                        $null = & $OnProgress $progress
                     }
                     else {
                         $status = if ($total) {

@@ -130,6 +130,15 @@ function Start-UiWork {
     .PARAMETER OnEach
         Called on the UI thread with each emitted object as $args[0].
 
+    .PARAMETER OnProgress
+        Called on the UI thread with the MessageData of each Information record the work
+        writes, as $args[0].
+
+        A separate channel from -OnEach on purpose. Progress is not a result, and a
+        command that reported it on the output stream would have its progress written
+        into whatever assigned its return value - which is a bug this project has
+        already had once.
+
     .PARAMETER OnDone
         Called on the UI thread with a result object: Name, Output, Error, Cancelled,
         Duration.
@@ -149,6 +158,7 @@ function Start-UiWork {
         [Parameter(Mandatory = $true)] [scriptblock] $Work,
         [hashtable] $Argument = @{},
         [scriptblock] $OnEach,
+        [scriptblock] $OnProgress,
         [scriptblock] $OnDone
     )
 
@@ -172,6 +182,8 @@ function Start-UiWork {
         Output     = $output
         Handle     = $shell.BeginInvoke([System.Management.Automation.PSDataCollection[psobject]]::new(), $output)
         OnEach     = $OnEach
+        OnProgress = $OnProgress
+        Reported   = 0
         OnDone     = $OnDone
         Delivered  = 0
         StartedAt  = Get-Date
@@ -236,6 +248,19 @@ function Update-UiWork {
                 $job.Delivered++
                 try { & $job.OnEach $item }
                 catch { Write-Warning "GUI callback (OnEach, job '$($job.Name)') failed: $($_.Exception.Message)" }
+            }
+        }
+
+        # Progress arrives on the Information stream, which is read the same way and
+        # with its own counter, so a job can report progress and emit results without
+        # either interfering with the other.
+        if ($job.OnProgress) {
+            $records = $job.Shell.Streams.Information
+            while ($job.Reported -lt $records.Count) {
+                $record = $records[$job.Reported]
+                $job.Reported++
+                try { & $job.OnProgress $record.MessageData }
+                catch { Write-Warning "GUI callback (OnProgress, job '$($job.Name)') failed: $($_.Exception.Message)" }
             }
         }
 

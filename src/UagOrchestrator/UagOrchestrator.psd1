@@ -3,7 +3,7 @@
 #
 @{
     RootModule           = 'UagOrchestrator.psm1'
-    ModuleVersion        = '0.5.0'
+    ModuleVersion        = '0.5.1'
     GUID                 = 'a4f2c1e8-5d6b-4a91-9c37-2b8e0f4d7a51'
     Author               = 'UAG Multi-Platform Deployment Orchestrator contributors'
     CompanyName          = 'Community project'

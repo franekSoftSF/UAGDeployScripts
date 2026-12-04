@@ -91,6 +91,21 @@ BeforeAll {
                             $response.Close()
                             continue
                         }
+                        '^/trickle' {
+                            # Sent in slices with a pause, so the progress reporter
+                            # fires more than once however fast loopback is.
+                            $response.StatusCode = 200
+                            $response.ContentLength64 = $Payload.Length
+                            $slice = 64 * 1024
+                            for ($o = 0; $o -lt $Payload.Length; $o += $slice) {
+                                $n = [Math]::Min($slice, $Payload.Length - $o)
+                                $response.OutputStream.Write($Payload, $o, $n)
+                                $response.OutputStream.Flush()
+                                Start-Sleep -Milliseconds 90
+                            }
+                            $response.Close()
+                            continue
+                        }
                         '^/nolength' {
                             $response.StatusCode = 200
                             $response.SendChunked = $true
@@ -434,6 +449,49 @@ Describe 'Save-UagImage' {
         }
     }
 
+    Context 'progress does not become part of the result' {
+        # The bug this context exists for reached a user: Register-UagImage assigned
+        # Save-UagImage's output, a progress callback that wrote to the pipeline put its
+        # objects in that same output, and $download.Path then failed with
+        # 'Cannot find property Path in this object' - after the whole file had been
+        # downloaded. Progress goes on the Information stream now.
+
+        It 'reports progress more than once on a slow transfer' {
+            $destination = New-TestDestination 'trickle.qcow2'
+            $seen = [System.Collections.Generic.List[object]]::new()
+
+            $result = Save-UagImage -Uri "$($script:Prefix)trickle.qcow2" -Path $destination `
+                -VendorSha256 $script:PayloadSha -Confirm:$false -OnProgress { $seen.Add($args[0]) }
+
+            $seen.Count | Should -BeGreaterThan 1
+            $result.Sha256 | Should -Be $script:PayloadSha
+        }
+
+        It 'returns exactly one object even when the callback writes to the pipeline' {
+            $destination = New-TestDestination 'trickle-pipeline.qcow2'
+
+            # The exact shape that broke it.
+            $result = Save-UagImage -Uri "$($script:Prefix)trickle.qcow2" -Path $destination `
+                -VendorSha256 $script:PayloadSha -Confirm:$false -OnProgress { Write-Output $args[0] }
+
+            @($result).Count | Should -Be 1 -Because 'a callback is for side effects; what it returns is not this command''s output'
+            $result.Path | Should -Be $destination
+        }
+
+        It 'writes progress to the Information stream, where it cannot be assigned by accident' {
+            $destination = New-TestDestination 'trickle-info.qcow2'
+            $records = @()
+
+            $result = Save-UagImage -Uri "$($script:Prefix)trickle.qcow2" -Path $destination `
+                -VendorSha256 $script:PayloadSha -Confirm:$false -InformationVariable records
+
+            @($result).Count | Should -Be 1
+            $progress = @($records | Where-Object { $_.Tags -contains 'UagDownloadProgress' })
+            $progress.Count | Should -BeGreaterThan 0
+            $progress[0].MessageData.BytesRead | Should -BeGreaterThan 0
+        }
+    }
+
     Context 'through Register-UagImage' {
 
         It 'downloads, verifies and catalogues in one step' {
@@ -448,6 +506,21 @@ Describe 'Save-UagImage' {
             $entry.VendorVerified | Should -BeTrue
             $entry.Sha256 | Should -Be $script:PayloadSha
             (Get-UagImage -Name 'downloaded-image').Present | Should -BeTrue
+        }
+
+        It 'catalogues a progress-reporting download without choking on its own progress' {
+            # The user-visible failure: the file downloaded, then
+            # 'Cannot find property Path in this object'.
+            $directory = New-TestDestination 'register-progress'
+            $null = New-Item -ItemType Directory -Path $directory -Force
+
+            $entry = Register-UagImage -Uri "$($script:Prefix)trickle.qcow2" -Path $directory `
+                -Name 'progress-image' -VendorSha256 $script:PayloadSha `
+                -OnProgress { Write-Output $args[0] } -Confirm:$false
+
+            @($entry).Count | Should -Be 1
+            $entry.Name | Should -Be 'progress-image'
+            $entry.VendorVerified | Should -BeTrue
         }
 
         It 'catalogues nothing when the download fails verification' {

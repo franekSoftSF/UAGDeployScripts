@@ -4,6 +4,31 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This p
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
 public surface may still change.
 
+## [0.5.1] — 2026-12-04
+
+### Fixed
+
+- **A finished download failed with "Cannot find property Path in this object".**
+  `Register-UagImage -Uri` assigned `Save-UagImage`'s output, and a progress callback
+  that wrote to the pipeline put its objects into that same output — so the result was
+  an array of progress reports with the real record at the end, and `.Path` on it threw.
+  After the whole file had been downloaded.
+
+  Progress now goes on the **Information stream**, tagged `UagDownloadProgress`, where it
+  cannot be assigned by accident, and anything a callback returns is discarded. Three
+  tests cover it, including the exact shape that broke: a callback that writes to the
+  pipeline must still leave a single result object.
+
+### Added
+
+- **A real progress bar for downloads.** The dialog had only the indeterminate activity
+  bar, so a multi-gigabyte transfer looked identical at one per cent and ninety-nine. It
+  now shows a determinate bar with the percentage, transferred and total size, and the
+  rate — and falls back to indeterminate when the server sends no `Content-Length`,
+  rather than inventing a position it cannot know.
+- `Start-UiWork -OnProgress`, a channel separate from `-OnEach`. Progress is not a
+  result, and the bug above is what happens when the two share a stream.
+
 ## [0.5.0] — 2026-12-04
 
 Getting the image, and FIPS stated precisely.

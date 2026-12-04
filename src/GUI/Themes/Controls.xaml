@@ -340,6 +340,20 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
 
+    <!-- For work whose end is known. Taller than BusyBar and with a visible trough,
+         because a determinate bar is read for how far along it is, not merely for
+         whether something is happening. -->
+    <Style x:Key="ProgressBarStyle" TargetType="ProgressBar">
+        <Setter Property="Height" Value="6" />
+        <Setter Property="IsIndeterminate" Value="False" />
+        <Setter Property="Minimum" Value="0" />
+        <Setter Property="Maximum" Value="100" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceSunken}" />
+        <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
     <!-- ===================== ScrollViewer ===================== -->
     <Style TargetType="ScrollViewer">
         <Setter Property="PanningMode" Value="VerticalOnly" />

@@ -127,6 +127,10 @@ function Show-UagAddImageDialog {
     $messageBorder = Get-UiControl -Root $dialog -Name 'MessageBorder'
     $messageText = Get-UiControl -Root $dialog -Name 'MessageText'
     $busyBar = Get-UiControl -Root $dialog -Name 'BusyBar'
+    $downloadPanel = Get-UiControl -Root $dialog -Name 'DownloadPanel'
+    $downloadBar = Get-UiControl -Root $dialog -Name 'DownloadBar'
+    $downloadDetail = Get-UiControl -Root $dialog -Name 'DownloadDetail'
+    $downloadPercent = Get-UiControl -Root $dialog -Name 'DownloadPercent'
 
     $result = [pscustomobject]@{ Name = $null }
 
@@ -208,7 +212,16 @@ function Show-UagAddImageDialog {
             $addButton.IsEnabled = $false
             $cancelButton.IsEnabled = $false
             $browseButton.IsEnabled = $false
-            $busyBar.Visibility = 'Visible'
+            if ($uri) {
+                # A download knows how far along it is, so it gets the determinate bar.
+                $downloadBar.Value = 0
+                $downloadDetail.Text = ''
+                $downloadPercent.Text = ''
+                $downloadPanel.Visibility = 'Visible'
+            }
+            else {
+                $busyBar.Visibility = 'Visible'
+            }
             & $say (Get-UiString $(if ($uri) { 'ImageLibrary.DownloadBusy' } else { 'ImageLibrary.AddBusy' }))
 
             $arguments = @{ Path = $path; Uri = $uri }
@@ -222,29 +235,36 @@ function Show-UagAddImageDialog {
                 if ($Name) { $parameters['Name'] = $Name }
                 if ($Release) { $parameters['Release'] = $Release }
                 if ($VendorSha256) { $parameters['VendorSha256'] = $VendorSha256 }
-                if ($Uri) {
-                    $parameters['Uri'] = $Uri
-                    # Progress objects go out on the same stream as the result; OnEach
-                    # tells them apart by type. One stream is simpler than inventing a
-                    # second channel across the runspace boundary.
-                    $parameters['OnProgress'] = { Write-Output $args[0] }
-                }
+                if ($Uri) { $parameters['Uri'] = $Uri }
                 Register-UagImage @parameters -WarningAction SilentlyContinue
-            } -OnEach {
+            } -OnProgress {
+                # Save-UagImage writes these to the Information stream, so nothing has to
+                # be filtered out of the result here.
                 $item = $args[0]
-                if ($item.PSObject.TypeNames -notcontains 'Uag.DownloadProgress') { return }
+                if (-not $item -or $item.PSObject.TypeNames -notcontains 'Uag.DownloadProgress') { return }
 
-                $text = if ($item.TotalBytes) {
+                $downloadDetail.Text = if ($item.TotalBytes) {
                     Get-UiString 'ImageLibrary.DownloadAt' -Format ($item.BytesRead / 1GB), ($item.TotalBytes / 1GB), ($item.BytesPerSecond / 1MB)
                 }
                 else {
                     Get-UiString 'ImageLibrary.DownloadAtUnknown' -Format ($item.BytesRead / 1GB), ($item.BytesPerSecond / 1MB)
                 }
-                $messageText.Text = $text
-                $messageBorder.Visibility = 'Visible'
+
+                if ($null -ne $item.Percent) {
+                    $downloadBar.IsIndeterminate = $false
+                    $downloadBar.Value = [math]::Min([double]$item.Percent, 100)
+                    $downloadPercent.Text = '{0:n0}%' -f $item.Percent
+                }
+                else {
+                    # No Content-Length: the server will not say how big it is, so an
+                    # honest bar is one that does not pretend to know.
+                    $downloadBar.IsIndeterminate = $true
+                    $downloadPercent.Text = ''
+                }
             } -OnDone {
                 param($Work)
                 $busyBar.Visibility = 'Collapsed'
+                $downloadPanel.Visibility = 'Collapsed'
                 $cancelButton.IsEnabled = $true
                 $browseButton.IsEnabled = $true
 
@@ -254,11 +274,7 @@ function Show-UagAddImageDialog {
                     return
                 }
 
-                # The last catalogue record, not the first object: the output stream also
-                # carried the download's progress.
-                $registered = @($Work.Output | Where-Object {
-                        $_.PSObject.TypeNames -notcontains 'Uag.DownloadProgress'
-                    }) | Select-Object -Last 1
+                $registered = @($Work.Output) | Select-Object -Last 1
                 $result.Name = if ($registered) { $registered.Name } else { $nameBox.Text.Trim() }
                 $dialog.DialogResult = $true
                 $dialog.Close()
@@ -269,6 +285,7 @@ function Show-UagAddImageDialog {
                 $cancelButton.IsEnabled = $true
                 $browseButton.IsEnabled = $true
                 $busyBar.Visibility = 'Collapsed'
+                $downloadPanel.Visibility = 'Collapsed'
                 & $say (Get-UiString 'Common.AlreadyRunning')
             }
         }.GetNewClosure())
