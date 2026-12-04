@@ -4,6 +4,46 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This p
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
 public surface may still change.
 
+## [0.5.2] — 2026-12-04
+
+### Added — the Omnissa INI vocabulary, and typo warnings built on it
+
+Vendor sections such as `[Horizon]`, `[WebReverseProxy1]` and `[SSLCert]` passed through
+this project unexamined — correctly, since only the Omnissa module reads them. But that
+module **ignores a key it does not recognise**, so a misspelling leaves an edge service
+silently unconfigured, and the first sign of it is an appliance that is up and not doing
+what the file said.
+
+- `Test-UagConfiguration` now checks vendor section keys and warns about ones it does not
+  recognise, naming the key that was probably meant.
+- The vocabulary — 21 sections, 134 key names — is **derived from the 17 example INI
+  files Omnissa ships in the uagdeploy bundle for 26.09.1**, not written from memory.
+  `scripts/Update-VendorSchema.ps1` regenerates it from a bundle you have and is
+  idempotent against the committed file, which is how that claim stays checkable. Only
+  names are kept: no example's value is stored, several of them being sample
+  certificates and endpoints, and no vendor file is redistributed.
+
+Restraint is the point, because a typo check that cries wolf gets ignored and takes the
+real warnings with it. So it:
+
+- **warns, never fails.** The examples demonstrate the features Omnissa chose to
+  demonstrate and are not exhaustive, so an unlisted key may be perfectly correct;
+- **ignores case**, because the vendor's own parser stores into a PowerShell hashtable
+  and its own examples spell `proxyDestinationUrl` both ways;
+- **handles numbering** — `WebReverseProxy3`, `OriginHeaderDetails1`, `ip0`, `trustedCert1`
+  — while leaving `AmazonEC2` alone, where the 2 belongs to the product name;
+- **suggests nothing rather than something wrong.** No suggestion below four characters,
+  none beyond two edits, and none when two real keys are equally close. `[General]`
+  defines both `ds` and `dns`, and guessing between two valid settings reads as though
+  the tool knew which was meant.
+
+### Fixed
+
+- `scripts/Update-VendorSchema.ps1` had `-WhatIf` leaking into its own scratch directory,
+  so a dry run failed to unpack anything. Unpacking into a directory the script then
+  deletes is not a change a dry run is asked to preview; rewriting the schema is, and
+  that still honours it.
+
 ## [0.5.1] — 2026-12-04
 
 ### Fixed

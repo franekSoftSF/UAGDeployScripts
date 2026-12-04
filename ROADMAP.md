@@ -53,6 +53,28 @@ Reports from other people's labs count for all of the above. See
 - [ ] A real lab run. Both providers are `Untested`: covered by tests, never yet used to
       deploy anything.
 
+## Fetching the image from the portal itself
+
+Raised as a direction: have the tool pull the image from Customer Connect on its own,
+rather than being handed a URL.
+
+The honest position, after looking: Omnissa publishes no download API, and the portal is
+an authenticated web application. Automating it means one of two things, and the
+difference matters.
+
+- [ ] **A published download API, if one ever appears.** This is the version worth
+      waiting for, and the one that would need almost no code here: `Save-UagImage`
+      already does the fetching, resuming and verifying. Worth asking Omnissa support
+      whether a programmatic path exists for entitled customers.
+- [ ] **Scraping the login flow** is the version that is possible today and is not
+      planned. It would mean this project holding Omnissa credentials, which is the
+      opposite of everything in SECURITY.md, and depending on an undocumented flow that
+      breaks whenever the portal changes. If it is ever built it belongs in a separate,
+      clearly-labelled component that the orchestrator calls, not inside it.
+- [x] What exists instead: `Save-UagImage` fetches any URL you can reach, including the
+      signed link Customer Connect hands your browser, and `Get-UagImageSource` opens the
+      right page for a release. Authentication stays with you.
+
 ## Later (v0.5) — scale and reporting
 
 - [ ] Retry a failed deployment from the stage it failed at, using the recorded job
@@ -85,6 +107,14 @@ call a command that changes a platform.
       resolve fails silently.
 
 ### Phase 2 — after a verified lab run
+
+- [ ] **A field editor for an appliance definition**, opened from the Appliances grid: a
+      form over the keys this project recognises, with the vendor sections left exactly
+      as they were. Chosen over a raw text editor deliberately - a form over a known
+      vocabulary is harder to get wrong than free text, and the vocabulary now exists
+      (Private/VendorSchema.ps1). It makes the interface write files for the first time,
+      so the read-only promise of the Appliances screen has to be restated rather than
+      quietly dropped.
 
 - [ ] Deployment wizard and a monitor with real stage progress, task ids and timestamps.
       No fabricated percentages.

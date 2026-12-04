@@ -262,6 +262,45 @@ function Test-UagConfiguration {
                 }
             }
 
+            # ---- vendor sections ---------------------------------------------
+            # These are not read by this project at all: they are handed to the Omnissa
+            # module when it builds settingsJSON. So the only useful thing to say about
+            # them is whether a key looks like a typo - which is worth saying, because
+            # otherwise the first sign is an edge service that silently did not get
+            # configured, discovered after the appliance is up.
+            #
+            # Always a warning, never a failure. The vocabulary is derived from the
+            # examples Omnissa ships, which demonstrate the features they chose to
+            # demonstrate and are not exhaustive. Refusing an unlisted key would turn a
+            # correct configuration into an error. See Private/VendorSchema.ps1.
+            $vendorChecked = 0
+            $vendorUnknown = 0
+            foreach ($sectionName in $config.Sections.Keys) {
+                $schemaSection = Get-UagVendorSectionName -Section $sectionName
+                if (-not $schemaSection) { continue }
+                if ($schemaSection -eq 'General') { continue }   # already checked above, key by key
+
+                $vendorChecked++
+                foreach ($key in $config.Sections[$sectionName].Values.Keys) {
+                    if (Test-UagVendorKey -Section $sectionName -Key $key) { continue }
+
+                    $vendorUnknown++
+                    $suggestion = Get-UagNearestVendorKey -Section $sectionName -Key $key
+                    $remedy = if ($suggestion) {
+                        "Did you mean '$suggestion'? The Omnissa module ignores a key it does not recognise, so a misspelling leaves that setting unconfigured without an error."
+                    }
+                    else {
+                        "No example Omnissa ships defines '$key' for [$sectionName]. That may be correct - the examples are not exhaustive - but check it against the deployment guide."
+                    }
+                    Add-ValidationCheck "vendor:$sectionName" 'Warn' `
+                        "[$sectionName] '$key' is not a key this project recognises for that section." $remedy
+                }
+            }
+            if ($vendorChecked -gt 0 -and $vendorUnknown -eq 0) {
+                Add-ValidationCheck 'vendor:sections' 'Pass' `
+                    "$vendorChecked vendor section(s) checked, every key recognised."
+            }
+
             # ---- provider resolution and preflight ---------------------------
             $providerDescriptor = $null
             try {
