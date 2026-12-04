@@ -341,6 +341,47 @@ Describe 'GUI source: the launcher' {
         }
     }
 
+    It 'calls only commands that actually resolve' {
+        # The test that would have caught the bug this was added for.
+        #
+        # Start-UagGui.ps1 called Write-UagLog, which the module did not export. The
+        # self-check passed anyway, because it exits before that line - so every screen
+        # was reported fine while the real launch died before the window appeared.
+        #
+        # Parsed rather than run: the failing line only executes when somebody opens the
+        # interface for real, which is the one path no automated test takes.
+        Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+        Import-Module $script:ModulePath -Force
+        Import-Module $script:GuiModule -Force
+
+        $parsed = Get-GuiAst -Path $script:Launcher
+        $called = @($parsed.Ast.FindAll({
+                    $args[0] -is [System.Management.Automation.Language.CommandAst] -and
+                    $args[0].GetCommandName()
+                }, $true) | ForEach-Object { $_.GetCommandName() } | Sort-Object -Unique)
+
+        $called.Count | Should -BeGreaterThan 5 -Because 'the parse should have found the launcher''s commands'
+
+        $unresolved = @($called | Where-Object { -not (Get-Command -Name $_ -ErrorAction SilentlyContinue) })
+        $unresolved | Should -BeNullOrEmpty -Because 'a command the launcher calls but nothing provides fails only when somebody opens the interface'
+    }
+
+    It 'writes its audit line in the path the self-check exercises' {
+        # Specifically: before the -Verify branch returns. Anything after that 'exit 0'
+        # is code the self-check cannot reach and therefore cannot vouch for.
+        $text = Get-Content -LiteralPath $script:Launcher -Raw
+
+        # Anchored on the self-check's own 'exit 0' rather than on 'if ($Verify) {',
+        # which also appears in the apartment-relaunch block further up and made the
+        # first version of this test compare against the wrong one.
+        $firstLog = $text.IndexOf("Write-UagLog -Activity 'gui:start'")
+        $selfCheckReturns = $text.IndexOf("`n    exit 0")
+
+        $firstLog | Should -BeGreaterThan 0
+        $selfCheckReturns | Should -BeGreaterThan 0
+        $firstLog | Should -BeLessThan $selfCheckReturns -Because 'the self-check must execute the logging call, not step over it'
+    }
+
     It 'is ASCII, like the rest of the source' {
         $bytes = [System.IO.File]::ReadAllBytes($script:Launcher)
         @($bytes | Where-Object { $_ -gt 127 }) | Should -BeNullOrEmpty

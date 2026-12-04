@@ -155,6 +155,18 @@ Register-UiView -Key 'Settings'     -NavControlName 'NavSettings'     -LabelPath
 
 Initialize-UiShell -Window $window -ModuleVersion $moduleVersion
 
+# Logged BEFORE the -Verify branch, deliberately.
+#
+# This line used to sit after it, past the 'exit 0', which meant the self-check never
+# executed it - and it was calling a command the module did not export. The self-check
+# reported all five screens fine while the real launch died before the window appeared,
+# which is the exact failure the self-check exists to prevent.
+#
+# Anything this script does after building the window now runs in the checked path too.
+# tests/Gui.Tests.ps1 asserts that every command this file calls actually resolves.
+Write-UagLog -Activity 'gui:start' `
+    -Message "Desktop interface $(if ($Verify) { 'self-check' } else { 'opened' }) (theme $Theme, culture $Culture, module $moduleVersion)."
+
 if ($Verify) {
     # Every screen is built lazily, so showing the window is normally the only thing that
     # proves they all parse. This builds each one in turn and reports it, which is what
@@ -206,15 +218,15 @@ if ($Verify) {
     Write-Host ''
 
     if ($failures.Count -gt 0) {
+        Write-UagLog -Level Warning -Activity 'gui:stop' -Message "Self-check found $($failures.Count) problem(s): $($failures -join '; ')"
         Write-Host "$($failures.Count) problem(s) found." -ForegroundColor Red
         exit 1
     }
 
+    Write-UagLog -Activity 'gui:stop' -Message 'Self-check passed: five screens, both themes.'
     Write-Host 'All five screens built and both themes resolve.' -ForegroundColor Green
     exit 0
 }
-
-Write-UagLog -Activity 'gui:start' -Message "Desktop interface opened (theme $Theme, culture $Culture, module $moduleVersion)."
 
 # ShowDialog rather than an Application object: there is one window, and this keeps the
 # script a script. Stop-UiWork is wired to the window's Closed event in Initialize-UiShell.

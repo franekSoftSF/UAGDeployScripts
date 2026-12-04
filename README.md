@@ -468,7 +468,7 @@ rather than pretending otherwise. `-SkipSucceeded` resumes an interrupted batch.
 | `Test-UagHealth` | VM state, guest agent, Admin UI TLS, what is still unverified |
 | `Get-UagDeploymentState` | Redacted history of every run, for retry and reconciliation |
 | `Remove-UagDeployment` | Remove exactly what one job created, nothing else |
-| `Get-UagLogPath` / `Protect-UagSecretString` | The audit log, and the redactor it uses |
+| `Get-UagLogPath` / `Write-UagLog` / `Protect-UagSecretString` | The audit log, writing to it, and the redactor it uses |
 
 Every command has full help:
 

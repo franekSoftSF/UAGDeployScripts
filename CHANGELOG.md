@@ -4,6 +4,29 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This p
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
 public surface may still change.
 
+## [0.4.1] — 2026-12-04
+
+### Fixed
+
+- **`.\Start-UagGui.ps1` did not open a window.** It called `Write-UagLog`, which the
+  module did not export, and `$ErrorActionPreference = 'Stop'` meant the script died on
+  that line — four lines before `ShowDialog()`. The interface never appeared.
+
+  `Write-UagLog` is now exported. It belongs in the public surface next to
+  `Get-UagLogPath` and `Protect-UagSecretString`: anything driving this module that wants
+  its own actions in the same redacted audit log needs it.
+
+- **The self-check could not have caught it, and now can.** `Start-UagGui.ps1 -Verify`
+  reported all five screens fine while the real launch was broken, because the failing
+  call sat *after* the `exit 0` that ends the self-check branch. Everything the launcher
+  does is now inside the path `-Verify` executes, and a test asserts that the audit line
+  stays there.
+
+  A second test parses the launcher and checks that **every command it calls resolves**
+  against the module and the interface module. That is the general form of this bug: a
+  line that only runs when somebody opens the interface for real is a line no automated
+  test was taking.
+
 ## [0.4.0] — 2026-12-04
 
 Secret references. An INI file may now say *where* a password lives; it still may not say
