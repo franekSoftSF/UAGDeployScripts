@@ -478,6 +478,9 @@ rather than pretending otherwise. `-SkipSucceeded` resumes an interrupted batch.
 | `Get-UagSetting` / `Set-UagSetting` | Read or change one setting |
 | `Merge-UagConfiguration` | Layer project defaults < template < appliance overrides |
 | `Get-UagEffectiveConfiguration` | One redacted row per setting, with provenance |
+| `Get-UagApplianceSetting` | Every setting in a definition: which kind it is, and who reads it |
+| `Get-UagApplianceSettingChoice` | The keys a section defines, so adding one is a choice rather than a spelling test |
+| `Set-UagApplianceSetting` | Change settings and write back losslessly, keeping comments and untouched sections |
 | `Get-UagProvider` | Per-platform capability matrix and support status |
 | `New-UagSettingsJson` | Build settingsJSON with the Omnissa module, in a child process |
 | `New-UagUserData` | Build the cloud-init seed |

@@ -134,6 +134,37 @@ function Invoke-UagDelegatedDeployment {
     $bundle = Resolve-UagVendorBundle -Configuration $config
     $vendorScript = Get-UagVendorScriptPath -ProviderName $Context.Provider.Name -BundlePath $bundle
 
+    # The vendor script parses the INI itself and knows nothing about this project's
+    # image catalogue, so a catalogue name has to become a path before it gets there.
+    # That is done on a COPY: rewriting the operator's own file behind their back would
+    # be worse than the problem it solves.
+    $iniForVendor = $config.Path
+    $temporaryIni = $null
+    if ($Context.Provider.ImageKey) {
+        $declared = Get-UagSetting -Configuration $config -Section $Context.Provider.ImageSection -Name $Context.Provider.ImageKey
+        if ($declared) {
+            $resolvedImage = Resolve-UagImagePath -Source $declared
+            if ($resolvedImage -ne [System.Environment]::ExpandEnvironmentVariables($declared)) {
+                $handoffDirectory = Join-Path (Get-UagDataRoot) 'handoff'
+                if (-not (Test-Path -LiteralPath $handoffDirectory)) {
+                    $null = New-Item -ItemType Directory -Path $handoffDirectory -Force -WhatIf:$false
+                }
+                # The copy carries every secret the original does, so it goes in the
+                # restricted directory and is deleted in the finally below.
+                Protect-UagDirectory -Path $handoffDirectory
+
+                $copy = Merge-UagConfiguration -Base $config
+                Set-UagSetting -Configuration $copy -Section $Context.Provider.ImageSection -Name $Context.Provider.ImageKey -Value $resolvedImage
+                $temporaryIni = Join-Path $handoffDirectory ("handoff-" + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.ini')
+                Export-UagIni -Configuration $copy -Path $temporaryIni -IncludeSecrets -Force -WhatIf:$false
+                $iniForVendor = $temporaryIni
+
+                Write-Host "Image '$declared' resolved from the catalogue to '$resolvedImage'." -ForegroundColor DarkGray
+                Write-Host 'The vendor script receives a copy of the INI with that path filled in.' -ForegroundColor DarkGray
+            }
+        }
+    }
+
     # Some vendor scripts need Windows PowerShell 5.1 for platform modules such as
     # Hyper-V. The provider declares its preference; the INI can override it.
     $shellPreference = Get-UagSetting -Configuration $config -Section 'Orchestrator' -Name 'vendorShell' `
@@ -147,29 +178,37 @@ function Invoke-UagDelegatedDeployment {
     }
 
     $arguments = switch ($shellPreference) {
-        'powershell' { @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $vendorScript, '-iniFile', $config.Path) }
-        default { @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $vendorScript, '-iniFile', $config.Path) }
+        'powershell' { @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $vendorScript, '-iniFile', $iniForVendor) }
+        default { @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $vendorScript, '-iniFile', $iniForVendor) }
     }
     $arguments += $ExtraArgument
 
     Write-Host ''
     Write-Host "Handing over to the Omnissa deployment script:" -ForegroundColor Cyan
-    Write-Host "  $([System.IO.Path]::GetFileName($vendorScript)) -iniFile $([System.IO.Path]::GetFileName($config.Path)) $($ExtraArgument -join ' ')"
+    Write-Host "  $([System.IO.Path]::GetFileName($vendorScript)) -iniFile $([System.IO.Path]::GetFileName($iniForVendor)) $($ExtraArgument -join ' ')"
     Write-Host "  bundle: $bundle"
     Write-Host "  shell : $shell"
     Write-Host 'Answer its prompts directly. Everything from here on is vendor output.' -ForegroundColor Cyan
     Write-Host ''
 
     Write-UagLog -Activity "$($Context.Provider.Name.ToLowerInvariant()):delegate" `
-        -Message "Launching '$vendorScript' with '$($config.Path)'."
+        -Message "Launching '$vendorScript' with '$iniForVendor'."
 
     $timeout = [int](Get-UagSetting -Configuration $config -Section 'Orchestrator' -Name 'vendorTimeoutSeconds' -Default '3600')
     $workingDirectory = Split-Path -Parent $vendorScript
 
-    $proc = Start-Process -FilePath $shell -ArgumentList $arguments -WorkingDirectory $workingDirectory -NoNewWindow -PassThru
-    if (-not $proc.WaitForExit($timeout * 1000)) {
-        try { $proc.Kill($true) } catch { Write-Debug $_.Exception.Message }
-        throw "The vendor script did not finish within $timeout seconds. If it was waiting for input, raise [Orchestrator] vendorTimeoutSeconds. The platform may have been left with a partially created VM: check it before retrying."
+    try {
+        $proc = Start-Process -FilePath $shell -ArgumentList $arguments -WorkingDirectory $workingDirectory -NoNewWindow -PassThru
+        if (-not $proc.WaitForExit($timeout * 1000)) {
+            try { $proc.Kill($true) } catch { Write-Debug $_.Exception.Message }
+            throw "The vendor script did not finish within $timeout seconds. If it was waiting for input, raise [Orchestrator] vendorTimeoutSeconds. The platform may have been left with a partially created VM: check it before retrying."
+        }
+    }
+    finally {
+        # Whatever happened, the copy does not outlive the handover.
+        if ($temporaryIni -and (Test-Path -LiteralPath $temporaryIni)) {
+            Remove-Item -LiteralPath $temporaryIni -Force -ErrorAction SilentlyContinue -WhatIf:$false
+        }
     }
 
     $succeeded = ($proc.ExitCode -eq 0)
@@ -272,9 +311,20 @@ function Test-UagDelegatedPrerequisite {
             Add-DelegatedCheck 'image' 'Fail' "[$($provider.ImageSection)] $($provider.ImageKey) is not set." "Point it at the UAG image in one of: $($provider.ImageFormat -join ', ')."
         }
         else {
-            $expanded = [System.Environment]::ExpandEnvironmentVariables($imagePath)
+            # Through the catalogue, exactly as the native providers resolve it. Without
+            # this, a delegated INI referring to an image by its catalogue name failed
+            # with 'not found' - so the one feature that lets a new image be picked up
+            # without editing every file worked for Proxmox and Hyper-V and silently did
+            # not for vSphere, Nutanix and OpenShift.
+            $literal = [System.Environment]::ExpandEnvironmentVariables($imagePath)
+            $expanded = $literal
+            try { $expanded = Resolve-UagImagePath -Source $imagePath } catch { $expanded = $literal }
+
             if (Test-Path -LiteralPath $expanded) {
                 $item = Get-Item -LiteralPath $expanded
+                if ($expanded -ne $literal) {
+                    Add-DelegatedCheck 'image:catalogue' 'Pass' "'$imagePath' resolved from the image catalogue to '$expanded'." 'The vendor script is handed a copy of the INI with the path filled in, because it does not know about the catalogue.'
+                }
                 $extension = $item.Extension.TrimStart('.').ToLowerInvariant()
                 if ($extension -in $provider.ImageFormat) {
                     Add-DelegatedCheck 'image' 'Pass' "Image '$($item.Name)' ($([math]::Round($item.Length / 1GB, 2)) GB, .$extension)."

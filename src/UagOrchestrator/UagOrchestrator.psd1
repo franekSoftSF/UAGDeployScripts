@@ -3,7 +3,7 @@
 #
 @{
     RootModule           = 'UagOrchestrator.psm1'
-    ModuleVersion        = '0.5.2'
+    ModuleVersion        = '0.6.0'
     GUID                 = 'a4f2c1e8-5d6b-4a91-9c37-2b8e0f4d7a51'
     Author               = 'UAG Multi-Platform Deployment Orchestrator contributors'
     CompanyName          = 'Community project'
@@ -21,6 +21,9 @@
         'Set-UagSetting'
         'Merge-UagConfiguration'
         'Get-UagEffectiveConfiguration'
+        'Get-UagApplianceSetting'
+        'Get-UagApplianceSettingChoice'
+        'Set-UagApplianceSetting'
         'Import-UagApplianceCsv'
         # Providers
         'Get-UagProvider'
