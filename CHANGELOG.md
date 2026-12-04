@@ -4,6 +4,91 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This p
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
 public surface may still change.
 
+## [0.5.0] — 2026-12-04
+
+Getting the image, and FIPS stated precisely.
+
+### Added — fetching an image
+
+Omnissa publishes no download API: the image sits behind Customer Connect and an
+entitlement. This project will not log in to it, and that is a decision — it would mean
+holding Omnissa credentials and scraping an undocumented login flow, which is the
+opposite of everything else in SECURITY.md. So the division is:
+
+> **Authentication stays with you. This tool moves the bytes and proves what arrived.**
+
+Which covers the cases that actually occur: an image on an internal mirror, and the
+time-limited signed link a browser is handed when you click Download.
+
+- **`Save-UagImage`** — streams from an `http`/`https` URL, resumes an interrupted
+  transfer with a range request, and verifies before keeping anything. Bytes land in a
+  `.uagpart` file and are given the real name **only after** the digest matches, so an
+  abandoned transfer can never be mistaken for a complete image. A mismatch **deletes**
+  the partial file, with both digests in the error, because a file that failed
+  verification has no legitimate use and leaving it invites a rename.
+- **`Register-UagImage -Uri`** — download, verify and catalogue in one step. Nothing is
+  catalogued if verification fails. The digest computed during the download is carried
+  over rather than re-reading several gigabytes for the same answer.
+- **`Get-UagImageSource`** — which Customer Connect page to open for a release, and which
+  published file to take for which platform. The release page URL is built from a pattern
+  inferred from two confirmed pages, and the result says whether the link is confirmed or
+  derived rather than implying it was checked. It downloads nothing.
+- The **Add image** dialog takes an optional URL, shows transfer progress, and offers a
+  **Where to get it** button that opens the portal page for the release in the field.
+
+Connect timeout covers the response headers only; the transfer itself is not time
+limited, because a multi-gigabyte image over a slow link is not a fault. A server that
+ignores `Range` makes a resume start again, and says so, instead of appending to what was
+already there and producing a corrupt file.
+
+### Added — FIPS stated as two separate claims
+
+The project is built to **run on a host with the Windows FIPS policy enabled**. It is
+**not FIPS validated**, and SECURITY.md now says both rather than only the second.
+
+What the first claim rests on, now asserted by `tests/Security.Tests.ps1` against the
+source so it stays true:
+
+- every hash is SHA-256 through `Get-FileHash` or `[SHA256]::Create()`, both OS-backed;
+- no MD5, no SHA-1, for any purpose;
+- no `SHA256Managed`, `SHA512Managed` or `AesManaged` — the trap being an approved
+  algorithm in a non-approved implementation, which a FIPS host rejects;
+- no pinned cipher suite or protocol version, and no way to relax certificate validation.
+
+Two caveats are stated rather than glossed: KeePassXC's KDBX4 uses Argon2 and ChaCha20,
+neither FIPS-approved, inside its own process — a strict posture should use the
+`secretmanagement` provider with a validated vault instead; and `SecureString` is only
+wrapped, not encrypted, outside Windows.
+
+### Added — tests that press the dialog's controls
+
+- `tests/ImageDownload.Tests.ps1`: 41 tests against a real `HttpListener` on loopback,
+  not a mocked `Invoke-WebRequest`. Every interesting behaviour here is a protocol
+  behaviour — whether `Range` is honoured, what a 401 looks like, what happens when a
+  server ignores `Range` — and mocking those would only assert that the mock matches the
+  assumption.
+- A new interface test checks that every control name a view asks for is declared in the
+  XAML. `Get-UiControl` throws at runtime, and for a dialog that means when a user opens
+  it — the failure mode that has already reached this user twice.
+
+### Changed
+
+- The closure-storage test now exempts a block that captures nothing, because closing one
+  would be a no-op. It still catches a block that does capture: removing a
+  `GetNewClosure()` from a capturing block fails it.
+- SECURITY.md documents the one place this project reaches the internet, and what is
+  narrow about it.
+
+### Known limitations
+
+- Both the download path and the portal links are `Untested` in the sense that matters:
+  the tests use a local server, and no image has been fetched from Customer Connect by
+  this code.
+- The portal URL pattern is inferred from two pages. Omnissa can restructure the site at
+  any time; a derived link that 404s should be reported rather than worked around.
+- Entry addressing, resume and verification all assume the server supports ordinary HTTP.
+  A portal that requires a session cookie cannot be fetched this way, by design.
+
 ## [0.4.2] — 2026-12-04
 
 ### Fixed

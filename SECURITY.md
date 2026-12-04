@@ -125,8 +125,43 @@ names. An unknown future key named in a way it does not match would not be redac
 rule the code follows is: do not put a secret into a string that is going to be logged.
 Redaction is the second line.
 
-**No FIPS, NIAP, STIG or FedRAMP claim.** Nothing here was evaluated against any of them,
-and nothing here bypasses a UAG security control.
+**Nothing here bypasses a UAG security control.** This project configures the appliance
+through the vendor's own cloud-init contract; it does not patch, unlock or weaken it.
+
+### FIPS: runs on a FIPS host, is not FIPS validated
+
+These are two different claims and this project makes only the first.
+
+**It is built to run on a host with the Windows FIPS policy enabled.** Such a host
+rejects algorithms that are not approved, and rejects the *managed* implementations of
+ones that are. So:
+
+- every hash in this project is SHA-256, through `Get-FileHash -Algorithm SHA256` or
+  `[System.Security.Cryptography.SHA256]::Create()` — both OS-backed, and SHA-256 is
+  FIPS-approved;
+- there is no MD5 and no SHA-1 anywhere, for any purpose;
+- there is no `SHA256Managed`, `SHA512Managed` or `AesManaged`. That is the trap worth
+  naming: the algorithm is approved, the managed implementation is not, and a FIPS host
+  throws on it;
+- TLS is left entirely to the operating system. No cipher suite and no protocol version
+  is pinned, and certificate validation is never relaxed — there is no switch for it;
+- `tests/Security.Tests.ps1` asserts all of this against the source, so it stays true
+  instead of being true on the day it was written.
+
+**It is not FIPS validated, and nothing here was evaluated against FIPS, NIAP, STIG or
+FedRAMP.** Validation is a property of a cryptographic module that has been through a
+laboratory, not of a PowerShell script that calls one.
+
+Two honest caveats:
+
+- **KeePassXC.** The optional KeePass secret provider shells out to `keepassxc-cli`,
+  whose KDBX4 format uses Argon2 for key derivation and ChaCha20 for the inner stream.
+  Neither is FIPS-approved. That cryptography runs inside the KeePassXC process with its
+  own libraries, not in this module, so it still works on a FIPS host — but a strict FIPS
+  posture should use the `secretmanagement` provider with a FIPS-validated backing vault
+  instead, or supply passwords interactively.
+- **`SecureString`.** On Windows it is protected with DPAPI; on Linux and macOS .NET only
+  wraps it. See the note on holding a vault master password above.
 
 **No official support.** Not an Omnissa product, not endorsed by Omnissa. Proxmox VE is
 not a platform Omnissa lists as supported for Unified Access Gateway.
@@ -180,6 +215,24 @@ process arrives as a .NET string that cannot be erased. Neither is fixable from 
 
 An exported attachment (`Export-UagSecretAttachment`) is written in the clear into the
 restricted directory, mode 700, and you are warned. Deleting it is the caller's job.
+
+### The one place this reaches the internet
+
+Until image downloading existed, this project talked only to your own hypervisor over SSH
+and to nothing else. `Save-UagImage` is the single exception, and it is narrow on purpose:
+
+- it fetches `http` or `https` and nothing else;
+- it sends no credential, ever. It will not log in to Customer Connect, which is why the
+  design is 'you authenticate in your browser, this moves the bytes' - see
+  [docs/image-download.md](docs/image-download.md);
+- it uses the system proxy, so an egress policy that already exists keeps applying;
+- certificate validation is never relaxed, and there is no switch for it;
+- a file is verified against the digest you supply **before** it is given its real name,
+  and a mismatch deletes it rather than leaving something that could be renamed;
+- the file name a server suggests is remote input: only its leaf is used, so it cannot
+  escape the directory you chose.
+
+No other command in this module makes an outbound connection of its own.
 
 ### No passwords on command lines, ever
 

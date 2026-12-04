@@ -235,6 +235,36 @@ Captured images are referenced from [`docs/proxmox-guide.md`](docs/proxmox-guide
 
 ---
 
+## Getting the image
+
+Omnissa publishes no download API: the image sits behind Customer Connect and your own
+entitlement. This project will not log in to it, and that is deliberate — it would mean
+holding your Omnissa credentials and scraping an undocumented login flow. So the division
+is:
+
+> **Authentication stays with you. This tool moves the bytes and proves what arrived.**
+
+Which covers the cases that actually occur — an internal mirror, or the time-limited
+signed link your browser is handed when you click Download:
+
+```powershell
+Get-UagImageSource -Release 26.09.1        # which page to open, which file to take
+Register-UagImage -Uri <url> -Path C:\images -Release 26.09.1 -VendorSha256 <digest>
+```
+
+The bytes land in a `.uagpart` file and are given the real name **only after** the digest
+matches; a mismatch deletes them, with both digests in the error. `-Resume` continues an
+interrupted multi-gigabyte transfer, and a server that ignores `Range` makes it start
+again rather than silently producing a corrupt file.
+
+`Get-UagImageSource` also answers the question that is only obvious afterwards: for
+Proxmox, take the QCOW2 published for Nutanix and OpenShift — it is the same disk.
+
+Details, and what is and is not verified, in
+[docs/image-download.md](docs/image-download.md).
+
+---
+
 ## Ten appliances, ten passwords
 
 A ten-appliance batch has to get ten root passwords from somewhere. Before this there
@@ -453,6 +483,8 @@ rather than pretending otherwise. `-SkipSucceeded` resumes an interrupted batch.
 | `New-UagUserData` | Build the cloud-init seed |
 | `Register-UagImage` / `Get-UagImage` / `Remove-UagImage` | Local image catalog with checksums |
 | `Import-UagImage` | Stage an image onto a Proxmox node, nothing else |
+| `Save-UagImage` | Fetch an image from a URL, resume an interrupted transfer, verify before keeping it |
+| `Get-UagImageSource` | Which Customer Connect page to open, and which file to take for which platform |
 | `Register-UagHostKey` | Record a node's SSH host key after showing its fingerprint |
 | `New-UagSshTarget` / `Invoke-UagSshCommand` / `Copy-UagFileToTarget` | The SSH/SCP transport, usable directly |
 | `Test-UagConfiguration` | Parse report, local validation, platform preflight |
@@ -491,6 +523,7 @@ Get-Help Invoke-UagDeployment -Full
 | [docs/hyperv-vlan-guide.md](docs/hyperv-vlan-guide.md) | Hyper-V VLAN, native vs delegated |
 | [docs/gui-guide.md](docs/gui-guide.md) | The desktop interface: five screens, and what it deliberately cannot do |
 | [docs/secrets-guide.md](docs/secrets-guide.md) | Vault references instead of passwords, and why an INI may hold one but not the other |
+| [docs/image-download.md](docs/image-download.md) | Getting the image: why there is no API, and what is verified before it is kept |
 | [docs/lab-validation.md](docs/lab-validation.md) | How to verify a deployment really worked |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms, causes, fixes |
 | [docs/screenshots/README.md](docs/screenshots/README.md) | Which screens to capture, and how |
@@ -539,10 +572,11 @@ and point the script at it. `--dry-run`, `--check` and `--help` work as you woul
 .\scripts\Invoke-Tests.ps1
 ```
 
-394 Pester tests covering INI parsing and vendor quirks, payload construction, secret
-redaction and vault references, shell-injection safety against a real POSIX shell,
-provider planning and preflight, the full Proxmox deployment sequence against a fake
-node, Hyper-V VLAN ordering, CSV fan-out, cleanup scoping, and the desktop interface. **Every one of them
+454 Pester tests covering INI parsing and vendor quirks, payload construction, secret
+redaction and vault references, image download against a real HTTP server, FIPS algorithm
+constraints, shell-injection safety against a real POSIX shell, provider planning and
+preflight, the full Proxmox deployment sequence against a fake node, Hyper-V VLAN
+ordering, CSV fan-out, cleanup scoping, and the desktop interface. **Every one of them
 runs against mocks.** They prove the logic; they do not prove the tool works against your
 hypervisor. That is what [docs/lab-validation.md](docs/lab-validation.md) is for.
 
@@ -575,6 +609,11 @@ say so rather than quietly passing.
   and the Admin UI answers. Nothing here proves an edge service works.
 - **No secure deletion.** Thin-provisioned storage, snapshots and backups retain data
   after a cleanup.
+- **Runs on a FIPS-enabled host; is not FIPS validated.** Everything hashes with SHA-256
+  through the OS-backed API, there is no MD5, SHA-1 or `*Managed` implementation, and TLS
+  is left to the OS policy — all asserted by tests. That is not the same as having been
+  through a laboratory. The optional KeePassXC provider uses Argon2 and ChaCha20 inside
+  its own process, neither of which is FIPS-approved.
 - **The desktop interface cannot deploy.** It inspects and validates; creating an
   appliance stays on the command line until a lab run has verified the engine. It is
   Windows only, and nothing on it is required to use the tool.

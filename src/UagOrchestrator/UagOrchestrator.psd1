@@ -3,7 +3,7 @@
 #
 @{
     RootModule           = 'UagOrchestrator.psm1'
-    ModuleVersion        = '0.4.2'
+    ModuleVersion        = '0.5.0'
     GUID                 = 'a4f2c1e8-5d6b-4a91-9c37-2b8e0f4d7a51'
     Author               = 'UAG Multi-Platform Deployment Orchestrator contributors'
     CompanyName          = 'Community project'
@@ -32,6 +32,8 @@
         'Get-UagImage'
         'Remove-UagImage'
         'Import-UagImage'
+        'Save-UagImage'
+        'Get-UagImageSource'
         # SSH / SCP transport
         'New-UagSshTarget'
         'Register-UagHostKey'

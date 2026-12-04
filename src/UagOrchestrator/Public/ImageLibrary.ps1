@@ -33,7 +33,19 @@ function Register-UagImage {
         since, not that it is the file Omnissa published.
 
     .PARAMETER Path
-        The image file: .qcow2, .ova, .vmdk or .vhdx.
+        The image file: .qcow2, .ova, .vmdk or .vhdx. With -Uri, where to put the
+        download: a file path, or a directory to take the name from the server.
+
+    .PARAMETER Uri
+        Fetch the image from this URL first, then catalogue it. See Save-UagImage for
+        what that does and does not do - in particular, it will not log in to Customer
+        Connect, because nothing can.
+
+    .PARAMETER Resume
+        With -Uri, continue an interrupted download instead of starting again.
+
+    .PARAMETER OnProgress
+        With -Uri, called as the download proceeds. See Save-UagImage.
 
     .PARAMETER Name
         Catalog name. Defaults to the file name without its extension.
@@ -56,6 +68,11 @@ function Register-UagImage {
         Register-UagImage -Path C:\UAGs\uag-26.09.1-system.qcow2 -Release 26.09.1 -VendorSha256 ABC...
 
     .EXAMPLE
+        # From an internal mirror, or a signed link copied from Customer Connect.
+        Register-UagImage -Uri https://artifacts.corp.example/uag-26.09.1.qcow2 `
+                          -Path C:\UAGs -Release 26.09.1 -VendorSha256 ABC...
+
+    .EXAMPLE
         Get-UagImage | Format-Table Name, Release, Format, SizeGb, VendorVerified, Present
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
@@ -64,6 +81,10 @@ function Register-UagImage {
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipelineByPropertyName = $true)]
         [ValidateNotNullOrEmpty()]
         [string] $Path,
+
+        [string] $Uri,
+        [switch] $Resume,
+        [scriptblock] $OnProgress,
 
         [string] $Name,
         [string] $Release,
@@ -76,6 +97,28 @@ function Register-UagImage {
     )
 
     process {
+        # When the image is fetched here, Save-UagImage has already hashed exactly the
+        # bytes it wrote and compared them with -VendorSha256. Re-reading several
+        # gigabytes to get the same answer would be honest but pointless, so the digest
+        # is carried over instead; $downloadedSha staying $null is what makes the local
+        # path below hash the file itself.
+        $downloadedSha = $null
+        if ($Uri) {
+            $downloadParameters = @{
+                Uri          = $Uri
+                Path         = $Path
+                VendorSha256 = $VendorSha256
+                Resume       = [bool]$Resume
+                Force        = [bool]$Force
+                Confirm      = $false
+            }
+            if ($OnProgress) { $downloadParameters['OnProgress'] = $OnProgress }
+            $download = Save-UagImage @downloadParameters
+            if (-not $download) { return }
+            $Path = $download.Path
+            $downloadedSha = $download.Sha256
+        }
+
         $resolved = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).Path
         $item = Get-Item -LiteralPath $resolved
         $format = $item.Extension.TrimStart('.').ToLowerInvariant()
@@ -93,8 +136,11 @@ function Register-UagImage {
             }
         }
 
-        Write-Host "Hashing '$($item.Name)' ($([math]::Round($item.Length / 1GB, 2)) GB)..." -ForegroundColor DarkGray
-        $sha = (Get-FileHash -LiteralPath $resolved -Algorithm SHA256).Hash.ToUpperInvariant()
+        $sha = $downloadedSha
+        if (-not $sha) {
+            Write-Host "Hashing '$($item.Name)' ($([math]::Round($item.Length / 1GB, 2)) GB)..." -ForegroundColor DarkGray
+            $sha = (Get-FileHash -LiteralPath $resolved -Algorithm SHA256).Hash.ToUpperInvariant()
+        }
 
         $vendorVerified = $false
         if ($VendorSha256) {

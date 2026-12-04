@@ -101,6 +101,9 @@ function Show-UagAddImageDialog {
     $dialog.Title = Get-UiString 'ImageLibrary.AddTitle'
     (Get-UiControl -Root $dialog -Name 'DialogTitle').Text = Get-UiString 'ImageLibrary.AddTitle'
     (Get-UiControl -Root $dialog -Name 'PathLabel').Text = Get-UiString 'ImageLibrary.AddPath'
+    (Get-UiControl -Root $dialog -Name 'UriLabel').Text = Get-UiString 'ImageLibrary.AddUri'
+    (Get-UiControl -Root $dialog -Name 'UriHint').Text = Get-UiString 'ImageLibrary.AddUriHint'
+    (Get-UiControl -Root $dialog -Name 'SourceButton').Content = Get-UiString 'ImageLibrary.WhereToGet'
     (Get-UiControl -Root $dialog -Name 'NameLabel').Text = Get-UiString 'ImageLibrary.AddName'
     (Get-UiControl -Root $dialog -Name 'NameHint').Text = Get-UiString 'ImageLibrary.AddNameHint'
     (Get-UiControl -Root $dialog -Name 'ReleaseLabel').Text = Get-UiString 'ImageLibrary.AddRelease'
@@ -112,6 +115,9 @@ function Show-UagAddImageDialog {
     (Get-UiControl -Root $dialog -Name 'AddButton').Content = Get-UiString 'ImageLibrary.Register'
 
     $pathBox = Get-UiControl -Root $dialog -Name 'PathBox'
+    $uriBox = Get-UiControl -Root $dialog -Name 'UriBox'
+    $pathLabel = Get-UiControl -Root $dialog -Name 'PathLabel'
+    $sourceButton = Get-UiControl -Root $dialog -Name 'SourceButton'
     $nameBox = Get-UiControl -Root $dialog -Name 'NameBox'
     $releaseBox = Get-UiControl -Root $dialog -Name 'ReleaseBox'
     $digestBox = Get-UiControl -Root $dialog -Name 'DigestBox'
@@ -130,7 +136,33 @@ function Show-UagAddImageDialog {
         $messageBorder.Visibility = if ($Text) { 'Visible' } else { 'Collapsed' }
     }.GetNewClosure()
 
+    # The path field is a source when the URL box is empty and a destination when it is
+    # not, so the label follows what the user has actually typed rather than making them
+    # remember which mode they are in.
+    $uriBox.Add_TextChanged({
+            $downloading = [bool]$uriBox.Text.Trim()
+            $pathLabel.Text = Get-UiString $(if ($downloading) { 'ImageLibrary.AddPathDownload' } else { 'ImageLibrary.AddPath' })
+        }.GetNewClosure())
+
+    $sourceButton.Add_Click({
+            # Opens the portal page for whatever release is typed; downloads nothing.
+            $source = Get-UagImageSource -Release $releaseBox.Text.Trim()
+            Start-Process $source.Url
+            & $say (Get-UiString 'ImageLibrary.SourceOpened' -Format $source.Url)
+        }.GetNewClosure())
+
     $browseButton.Add_Click({
+            # Downloading needs a folder to put the file in; cataloguing needs the file.
+            if ($uriBox.Text.Trim()) {
+                $folderType = 'Microsoft.Win32.OpenFolderDialog' -as [type]
+                if ($folderType) {
+                    $picker = $folderType::new()
+                    $picker.Title = Get-UiString 'ImageLibrary.AddPathDownload'
+                    if ($picker.ShowDialog($dialog)) { $pathBox.Text = $picker.FolderName }
+                    return
+                }
+            }
+
             $picker = [Microsoft.Win32.OpenFileDialog]::new()
             $picker.Title = Get-UiString 'ImageLibrary.AddPath'
             $picker.Filter = 'UAG images (*.qcow2;*.ova;*.vhdx;*.vmdk)|*.qcow2;*.ova;*.vhdx;*.vmdk|All files (*.*)|*.*'
@@ -145,9 +177,25 @@ function Show-UagAddImageDialog {
     $addButton.Add_Click({
             $path = $pathBox.Text.Trim()
             $digest = $digestBox.Text.Trim()
+            $uri = $uriBox.Text.Trim()
 
             if (-not $path) { & $say (Get-UiString 'ImageLibrary.AddPath'); return }
-            if (-not (Test-Path -LiteralPath $path)) {
+
+            if ($uri) {
+                # Only the obvious mistakes are caught here. Save-UagImage does the real
+                # checking, and repeating its rules in the dialog would mean two places
+                # to keep in step.
+                if ($uri -notmatch '^(?i)https?://') {
+                    & $say 'The download URL must start with http:// or https://. Leave it empty to catalogue a file you already have.'
+                    return
+                }
+                $destinationDirectory = if (Test-Path -LiteralPath $path -PathType Container) { $path } else { Split-Path -Parent $path }
+                if ($destinationDirectory -and -not (Test-Path -LiteralPath $destinationDirectory)) {
+                    & $say ("'{0}' does not exist. Choose a folder to save into." -f $destinationDirectory)
+                    return
+                }
+            }
+            elseif (-not (Test-Path -LiteralPath $path)) {
                 & $say ("'{0}' was not found." -f $path); return
             }
             if ($digest -and $digest -notmatch '^(?i)[0-9a-f]{64}$') {
@@ -161,20 +209,39 @@ function Show-UagAddImageDialog {
             $cancelButton.IsEnabled = $false
             $browseButton.IsEnabled = $false
             $busyBar.Visibility = 'Visible'
-            & $say (Get-UiString 'ImageLibrary.AddBusy')
+            & $say (Get-UiString $(if ($uri) { 'ImageLibrary.DownloadBusy' } else { 'ImageLibrary.AddBusy' }))
 
-            $arguments = @{ Path = $path }
+            $arguments = @{ Path = $path; Uri = $uri }
             if ($nameBox.Text.Trim()) { $arguments['Name'] = $nameBox.Text.Trim() }
             if ($releaseBox.Text.Trim()) { $arguments['Release'] = $releaseBox.Text.Trim() }
             if ($digest) { $arguments['VendorSha256'] = $digest }
 
             $started = Start-UiWork -Name 'image:register' -Argument $arguments -Work {
-                param($Path, $Name, $Release, $VendorSha256)
+                param($Path, $Uri, $Name, $Release, $VendorSha256)
                 $parameters = @{ Path = $Path; Force = $true }
                 if ($Name) { $parameters['Name'] = $Name }
                 if ($Release) { $parameters['Release'] = $Release }
                 if ($VendorSha256) { $parameters['VendorSha256'] = $VendorSha256 }
+                if ($Uri) {
+                    $parameters['Uri'] = $Uri
+                    # Progress objects go out on the same stream as the result; OnEach
+                    # tells them apart by type. One stream is simpler than inventing a
+                    # second channel across the runspace boundary.
+                    $parameters['OnProgress'] = { Write-Output $args[0] }
+                }
                 Register-UagImage @parameters -WarningAction SilentlyContinue
+            } -OnEach {
+                $item = $args[0]
+                if ($item.PSObject.TypeNames -notcontains 'Uag.DownloadProgress') { return }
+
+                $text = if ($item.TotalBytes) {
+                    Get-UiString 'ImageLibrary.DownloadAt' -Format ($item.BytesRead / 1GB), ($item.TotalBytes / 1GB), ($item.BytesPerSecond / 1MB)
+                }
+                else {
+                    Get-UiString 'ImageLibrary.DownloadAtUnknown' -Format ($item.BytesRead / 1GB), ($item.BytesPerSecond / 1MB)
+                }
+                $messageText.Text = $text
+                $messageBorder.Visibility = 'Visible'
             } -OnDone {
                 param($Work)
                 $busyBar.Visibility = 'Collapsed'
@@ -187,7 +254,11 @@ function Show-UagAddImageDialog {
                     return
                 }
 
-                $registered = @($Work.Output) | Select-Object -First 1
+                # The last catalogue record, not the first object: the output stream also
+                # carried the download's progress.
+                $registered = @($Work.Output | Where-Object {
+                        $_.PSObject.TypeNames -notcontains 'Uag.DownloadProgress'
+                    }) | Select-Object -Last 1
                 $result.Name = if ($registered) { $registered.Name } else { $nameBox.Text.Trim() }
                 $dialog.DialogResult = $true
                 $dialog.Close()

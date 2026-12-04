@@ -333,3 +333,106 @@ Describe 'logging' {
         $result.Message | Should -Match 'REDACTED'
     }
 }
+
+Describe 'cryptography on a FIPS-enabled host' {
+    <#
+        These assert that this project can RUN on a host with the Windows FIPS policy
+        enabled. That is a different claim from being FIPS validated, which this project
+        does not make and SECURITY.md says so.
+
+        The distinction that matters in code: a FIPS-enforcing host rejects algorithms
+        that are not approved, and rejects the managed implementations of approved ones.
+        SHA-256 through the OS-backed API is fine; MD5 and SHA-1 are not, whatever they
+        are used for, and SHA256Managed is not either.
+    #>
+
+    BeforeAll {
+        $script:SourceRoot = Split-Path -Parent $PSScriptRoot
+        $script:AllSource = @(
+            Get-ChildItem -LiteralPath (Join-Path $script:SourceRoot 'src') -Recurse -Include '*.ps1', '*.psm1'
+            Get-ChildItem -LiteralPath (Join-Path $script:SourceRoot 'scripts') -Recurse -Include '*.ps1'
+        )
+    }
+
+    It 'has source files to check' {
+        $script:AllSource.Count | Should -BeGreaterThan 10
+    }
+
+    It 'uses no algorithm a FIPS host rejects' {
+        # Named individually rather than by a loose pattern, so that a variable called
+        # $md5sum or a comment about SHA-1 does not fail the build while an actual call
+        # slips by. These are the call shapes.
+        $forbidden = @(
+            'MD5]::'
+            'SHA1]::'
+            'SHA1Managed'
+            'MD5CryptoServiceProvider'
+            'SHA1CryptoServiceProvider'
+            'RIPEMD160'
+            "-Algorithm MD5"
+            "-Algorithm SHA1"
+            'TripleDES'
+            'RC2CryptoServiceProvider'
+        )
+
+        $hits = @()
+        foreach ($file in $script:AllSource) {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            foreach ($bad in $forbidden) {
+                if ($text -like "*$bad*") { $hits += "$($file.Name): $bad" }
+            }
+        }
+        $hits | Should -BeNullOrEmpty -Because 'a FIPS-enforcing host throws on these, and nothing here needs them'
+    }
+
+    It 'never uses a managed hash implementation, which a FIPS host rejects even for SHA-256' {
+        # SHA256Managed is the trap: the algorithm is approved, the implementation is not.
+        # [SHA256]::Create() and Get-FileHash both go to the OS provider.
+        $hits = @()
+        foreach ($file in $script:AllSource) {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            if ($text -like '*SHA256Managed*' -or $text -like '*SHA512Managed*' -or $text -like '*AesManaged*') {
+                $hits += $file.Name
+            }
+        }
+        $hits | Should -BeNullOrEmpty
+    }
+
+    It 'hashes through the OS-backed API everywhere it hashes at all' {
+        # Every hash site is either Get-FileHash or [SHA256]::Create()/HashData.
+        $hashingFiles = @($script:AllSource | Where-Object {
+                (Get-Content -LiteralPath $_.FullName -Raw) -match 'ComputeHash|HashData|Get-FileHash'
+            })
+        $hashingFiles.Count | Should -BeGreaterThan 0
+
+        foreach ($file in $hashingFiles) {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            $text | Should -Match '(Get-FileHash|\[System\.Security\.Cryptography\.SHA256\]|\[SHA256\])' `
+                -Because "$($file.Name) hashes something and must do it through an approved, OS-backed path"
+        }
+    }
+
+    It 'never relaxes certificate validation, which would also defeat the point on a FIPS host' {
+        $hits = @()
+        foreach ($file in $script:AllSource) {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            foreach ($bad in @('ServerCertificateCustomValidationCallback', 'SkipCertificateCheck', 'ServerCertificateValidationCallback')) {
+                if ($text -like "*$bad*") { $hits += "$($file.Name): $bad" }
+            }
+        }
+        $hits | Should -BeNullOrEmpty -Because 'there is no switch for this and there should not be one'
+    }
+
+    It 'pins no cipher suite or protocol version, leaving both to the OS policy' {
+        # On a FIPS host the OS narrows the allowed suites. Pinning here would either
+        # fight that or silently widen it.
+        $hits = @()
+        foreach ($file in $script:AllSource) {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            foreach ($bad in @('SslProtocols', 'CipherSuitesPolicy', 'SecurityProtocol')) {
+                if ($text -like "*$bad*") { $hits += "$($file.Name): $bad" }
+            }
+        }
+        $hits | Should -BeNullOrEmpty
+    }
+}

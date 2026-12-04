@@ -28,6 +28,15 @@
 
         <TextBlock x:Name="DialogTitle" Style="{DynamicResource TitleText}" Margin="0,0,0,18" />
 
+        <!-- Download source. Empty means 'use the file I already have', which is why
+             this sits above the path rather than behind a mode switch: one field that
+             is either filled in or not is less state than two radio buttons. -->
+        <TextBlock x:Name="UriLabel" Style="{DynamicResource BodyText}" FontWeight="SemiBold"
+                   Margin="0,0,0,5" />
+        <TextBox x:Name="UriBox" Style="{DynamicResource TextBoxStyle}" Margin="0,0,0,3" />
+        <TextBlock x:Name="UriHint" Style="{DynamicResource SmallMutedText}"
+                   TextWrapping="Wrap" Margin="0,0,0,16" />
+
         <!-- Image file -->
         <TextBlock x:Name="PathLabel" Style="{DynamicResource BodyText}" FontWeight="SemiBold"
                    Margin="0,0,0,5" />
@@ -50,8 +59,19 @@
         <!-- Release -->
         <TextBlock x:Name="ReleaseLabel" Style="{DynamicResource BodyText}" FontWeight="SemiBold"
                    Margin="0,0,0,5" />
-        <TextBox x:Name="ReleaseBox" Style="{DynamicResource TextBoxStyle}" Margin="0,0,0,3" />
-        <TextBlock x:Name="ReleaseHint" Style="{DynamicResource SmallMutedText}" Margin="0,0,0,16" />
+        <Grid Margin="0,0,0,3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="ReleaseBox" Grid.Column="0" Style="{DynamicResource TextBoxStyle}" />
+            <!-- Opens Customer Connect for whatever release is typed. Downloads nothing:
+                 the portal needs an entitlement and this project never logs in. -->
+            <Button x:Name="SourceButton" Grid.Column="1" Style="{DynamicResource SubtleButton}"
+                    Margin="8,0,0,0" />
+        </Grid>
+        <TextBlock x:Name="ReleaseHint" Style="{DynamicResource SmallMutedText}"
+                   TextWrapping="Wrap" Margin="0,0,0,16" />
 
         <!-- Vendor digest -->
         <TextBlock x:Name="DigestLabel" Style="{DynamicResource BodyText}" FontWeight="SemiBold"

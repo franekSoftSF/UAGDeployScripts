@@ -93,6 +93,30 @@ Describe 'GUI source: string resources' {
         $missing | Should -BeNullOrEmpty -Because 'Get-UiString throws on a missing key, which would take the screen down at runtime'
     }
 
+    It 'asks only for controls the XAML declares' {
+        # Get-UiControl throws on a missing name, which is correct but happens when the
+        # view is built - and for a dialog, only when somebody opens it. A typo in a
+        # control name would therefore sit undetected until a user clicked the button
+        # that opens it, which is how two bugs have already reached this user.
+        $declared = [System.Collections.Generic.HashSet[string]]::new()
+        foreach ($file in $script:GuiXaml) {
+            foreach ($match in [regex]::Matches((Get-Content -LiteralPath $file.FullName -Raw), 'x:Name="([^"]+)"')) {
+                $null = $declared.Add($match.Groups[1].Value)
+            }
+        }
+        $declared.Count | Should -BeGreaterThan 20
+
+        $missing = @()
+        foreach ($file in $script:GuiScripts) {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            foreach ($match in [regex]::Matches($text, "Get-UiControl\s+-Root\s+\S+\s+-Name\s+'([^']+)'")) {
+                $name = $match.Groups[1].Value
+                if (-not $declared.Contains($name)) { $missing += "$($file.Name): $name" }
+            }
+        }
+        $missing | Should -BeNullOrEmpty -Because 'Get-UiControl throws at runtime, and for a dialog that means when a user opens it'
+    }
+
     It 'refers to at least one string from every group it declares' {
         # A group nobody uses is dead weight that a translator still has to translate.
         $allText = ($script:GuiScripts | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
@@ -218,7 +242,29 @@ Describe 'GUI source: closures' {
             foreach ($assignment in $assignments) {
                 $right = $assignment.Right
                 if ($right -isnot [System.Management.Automation.Language.CommandExpressionAst]) { continue }
-                if ($right.Expression -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
+                if ($right.Expression -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) { continue }
+
+                # A block that captures nothing has nothing to lose, so closing it would
+                # be a no-op and demanding it would be cargo cult. $args, $_ and the
+                # block's own parameters are not captures. This is what lets a callback
+                # like { Write-Output $args[0] } be stored without a closure - and that
+                # one runs in a different runspace, where closing it would be worse than
+                # pointless.
+                $block = $right.Expression.ScriptBlock
+                $own = [System.Collections.Generic.HashSet[string]]::new(
+                    [string[]]@('args', '_', 'true', 'false', 'null', 'PSItem'),
+                    [System.StringComparer]::OrdinalIgnoreCase)
+                if ($block.ParamBlock) {
+                    foreach ($parameter in $block.ParamBlock.Parameters) {
+                        $null = $own.Add($parameter.Name.VariablePath.UserPath)
+                    }
+                }
+
+                $captures = @($block.FindAll({
+                            $args[0] -is [System.Management.Automation.Language.VariableExpressionAst]
+                        }, $true) | Where-Object { -not $own.Contains($_.VariablePath.UserPath) })
+
+                if ($captures.Count -gt 0) {
                     $offenders += "$relative`:$($assignment.Extent.StartLineNumber) $($assignment.Left.Extent.Text)"
                 }
             }
