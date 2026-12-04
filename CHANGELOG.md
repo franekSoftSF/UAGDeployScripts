@@ -4,6 +4,57 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This p
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
 public surface may still change.
 
+## [0.6.1] — 2026-12-04
+
+### Added — the appliance editor
+
+Select a definition on the Appliances screen and press **Edit**, or double-click it.
+
+A form over a known vocabulary, not a text box. You pick a setting and change its value;
+adding one is a choice from the keys that section defines, so a key in the wrong section
+or a misspelled name is not a mistake that is available to make. The detail panel says
+**who reads** the selected setting, because that decides what getting it wrong costs — a
+key this project reads is caught by validation, a key in a vendor section is ignored in
+silence by the Omnissa module.
+
+Nothing is written until Save. A `.bak` is made first, and the write goes through
+`Export-UagIni`, so comments, ordering and every section the edit did not touch survive
+exactly. A redacted secret is shown read-only rather than letting the placeholder be
+written back into the file.
+
+Vendor sections are editable like everything else. Read-only was the obvious choice and
+the wrong one: a typo in `[Horizon]` is exactly what an editor gets opened for.
+
+### Changed — what the interface promises
+
+It writes files now, so the notice had to stop saying otherwise. "It cannot create an
+appliance" became "it cannot create, change or remove anything on a **hypervisor**", and
+the Appliances screen says plainly that editing writes to the file. A reassuring notice
+that is no longer true would be worse than none.
+
+### Fixed — a security setting was being dropped from generated files
+
+`Test-UagSecretKeyName` is a regex over a name, which is right for redacting free text
+and wrong for keys that merely *contain* `password`, `key` or `secret` while holding a
+number, a boolean, a name or a path. Enumerated against both vocabularies: 24 keys match
+it, and **16 of them never hold a secret**.
+
+That is not cosmetic. `Export-UagIni` omits a secret-bearing key, so generating ten
+appliance files from a template silently dropped `sshPasswordAccessEnabled` and
+`sshKeyAccessEnabled` from every one of them — settings that decide whether SSH password
+login is enabled on a security appliance, which would then take the UAG default instead
+of what the template said. The password and lockout policy numbers went the same way.
+
+Those 16 keys are now listed by name in `$script:UagNonSecretKeys`, with the criterion
+for being on the list: the value is a number, a boolean, an identifier or a path and
+cannot be the secret itself. A key that holds the secret — `rootPassword`, `bearerToken`,
+`pemPrivKey`, `pfxCerts` — is not on it. A second net exempts a value of exactly `true`
+or `false` whatever its key is called; numbers are deliberately not exempted that way,
+because `123456` is a plausible password.
+
+Found by looking at a rendering of the new editor and noticing that
+`sshPasswordAccessEnabled=false` was displayed as `***REDACTED***`.
+
 ## [0.6.0] — 2026-12-04
 
 ### Added — an appliance can name its image instead of its path

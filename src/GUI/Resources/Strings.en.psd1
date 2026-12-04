@@ -14,7 +14,7 @@
         ShortTitle   = 'UAG Orchestrator'
         Subtitle     = 'Proxmox VE  |  vSphere  |  Hyper-V  |  Nutanix AHV  |  OpenShift'
         Disclaimer   = 'Community project. Not an Omnissa product and not officially supported. Proxmox VE is not a platform Omnissa lists as supported for Unified Access Gateway.'
-        PhaseNotice  = 'This is the read-only and validation part of the interface. It can inspect and validate; it cannot create an appliance. Deployment stays on the command line until a real lab run has verified the engine.'
+        PhaseNotice  = 'This part of the interface inspects, validates and edits definition files. It cannot create, change or remove anything on a hypervisor: deployment stays on the command line until a real lab run has verified the engine.'
         Version      = 'Version {0}'
         ThemeLight   = 'Light'
         ThemeDark    = 'Dark'
@@ -119,7 +119,7 @@
 
     Appliances = @{
         Title         = 'Appliances'
-        Lead          = 'Load the INI files for a project, then check them. Nothing on this screen creates an appliance.'
+        Lead          = 'Load the INI files for a project, then check or edit them. Editing writes to the file; nothing on this screen touches a hypervisor.'
         AddFiles      = 'Add INI files...'
         AddFolder     = 'Add folder...'
         Remove        = 'Remove from list'
@@ -141,7 +141,7 @@
         ValidBusy     = 'Validating {0} definition(s)...'
         ValidDoneAll  = '{0} definition(s): {1} valid, {2} with problems, {3} warning(s).'
         PreflightNote = 'Validate + preflight connects to each target and reads its storages, bridges and VMID usage. It changes nothing.'
-        ScopeNote     = 'This screen never creates anything. Once the checks pass, deploy from the command line: Invoke-UagDeployment -Path <file> -Start -Wait'
+        ScopeNote     = 'This screen changes files, never a hypervisor. Once the checks pass, deploy from the command line: Invoke-UagDeployment -Path <file> -Start -Wait'
         DetailTitle   = 'Checks for {0}'
         DetailLead    = 'Every check the engine ran, with the fix for anything that failed.'
         ColCheck      = 'Check'
@@ -209,6 +209,34 @@
         ColToolNeeded  = 'Needed for'
         OpenFolder     = 'Open folder'
         OpenLog        = 'Open log'
+    }
+
+    Editor = @{
+        Title          = 'Edit {0}'
+        WriteNotice    = 'This writes to the file when you press Save, and nothing before that. A .bak copy is made first. Comments, ordering and every section you do not change are kept exactly as they are. Nothing here touches a hypervisor.'
+        Value          = 'Value'
+        Add            = 'Add setting'
+        AddButton      = 'Add'
+        Remove         = 'Remove'
+        Save           = 'Save'
+        SelectHint     = 'Select a setting to edit it.'
+        ColSection     = 'Section'
+        ColName        = 'Setting'
+        ColValue       = 'Value'
+        ColState       = 'Vocabulary'
+        Known          = 'known'
+        Unknown        = 'unknown'
+        SecretReadOnly = 'This value is shown redacted, so it cannot be edited here without writing the placeholder into the file. Change a certificate or a key in a text editor.'
+        PickSection    = 'Choose a section first.'
+        PickKey        = 'Choose or type the setting to add.'
+        IndexNumeric   = 'The index is a number, such as 0 or 1.'
+        AlreadyThere   = '[{1}] already has {0}. Select it in the list to change its value.'
+        AddedPending   = 'Added {0}. Nothing is written until you press Save.'
+        RemovedPending = 'Removed {0}. Nothing is written until you press Save.'
+        NoChanges      = 'Nothing changed.'
+        Saved          = 'Saved {0} change(s) to {1}. The previous version is in {2}.'
+        EditButton     = 'Edit...'
+        NeedsOne       = 'Select exactly one definition to edit.'
     }
 
     Status = @{

@@ -436,3 +436,100 @@ Describe 'cryptography on a FIPS-enabled host' {
         $hits | Should -BeNullOrEmpty
     }
 }
+
+Describe 'the secret classifier over-matches, and that is handled by name' {
+    <#
+        Test-UagSecretKeyName is a regex over a name, which is right for free text and
+        wrong for 24 keys that merely contain 'password', 'key' or 'secret' while holding
+        a number, a boolean, a name or a path.
+
+        It mattered because Export-UagIni omits a secret-bearing key: generating ten
+        appliance files from a template silently dropped sshPasswordAccessEnabled from
+        every one of them, a setting that decides whether SSH password login is enabled
+        on a security appliance.
+    #>
+
+    It 'still treats <_> as a secret' -ForEach @(
+        'rootPassword', 'adminPassword', 'bearerToken', 'pemPrivKey', 'privateKeyPem'
+        'pfxCerts', 'pfxKeystore', 'accessKey', 'sharedSecret', 'clientSecret'
+    ) {
+        InModuleScope UagOrchestrator -Parameters @{ K = $_ } {
+            param($K)
+            Test-UagSecretKeyName -Name $K | Should -BeTrue -Because "$K holds the secret itself"
+        }
+    }
+
+    It 'does not treat <_> as a secret' -ForEach @(
+        'passwordPolicyMinLen', 'passwordPolicyMinClass', 'passwordPolicyDifok'
+        'passwordPolicyUnlockTime', 'rootPasswordExpirationDays', 'adminPasswordPolicyMinLen'
+        'sshPasswordAccessEnabled', 'sshKeyAccessEnabled', 'credentialProfileName'
+        'pfxCertAlias', 'userDataPath', 'userDataPermissions'
+    ) {
+        InModuleScope UagOrchestrator -Parameters @{ K = $_ } {
+            param($K)
+            Test-UagSecretKeyName -Name $K | Should -BeFalse -Because "$K holds a number, a boolean, a name or a path"
+        }
+    }
+
+    It 'keeps a security boolean through a plain export' {
+        # The bug this guards: ten files generated from a template, each missing the
+        # setting that decides whether SSH password login is on.
+        $path = Join-Path ([System.IO.Path]::GetTempPath()) ("uag-bool-" + [guid]::NewGuid().ToString('N') + '.ini')
+        $out = "$path.out"
+        [System.IO.File]::WriteAllText($path, @'
+[General]
+name=uag-bool
+sshEnabled=false
+sshPasswordAccessEnabled=false
+sshKeyAccessEnabled=true
+passwordPolicyMinLen=15
+'@, [System.Text.UTF8Encoding]::new($false))
+        try {
+            Export-UagIni -Configuration (Import-UagIni -Path $path) -Path $out -Force
+            $text = Get-Content -LiteralPath $out -Raw
+            $text | Should -Match 'sshPasswordAccessEnabled=false'
+            $text | Should -Match 'sshKeyAccessEnabled=true'
+            $text | Should -Match 'passwordPolicyMinLen=15'
+        }
+        finally {
+            Remove-Item -LiteralPath $path, $out -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'still omits a real secret from a plain export' {
+        $path = Join-Path ([System.IO.Path]::GetTempPath()) ("uag-sec-" + [guid]::NewGuid().ToString('N') + '.ini')
+        $out = "$path.out"
+        [System.IO.File]::WriteAllText($path, @'
+[General]
+name=uag-sec
+
+[SSLCert]
+pfxCerts=C:\certs\server.pfx
+'@, [System.Text.UTF8Encoding]::new($false))
+        try {
+            Export-UagIni -Configuration (Import-UagIni -Path $path) -Path $out -Force
+            (Get-Content -LiteralPath $out -Raw) | Should -Not -Match 'server\.pfx'
+        }
+        finally {
+            Remove-Item -LiteralPath $path, $out -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'treats a value of exactly true or false as no secret, whatever the key is called' {
+        # A second net under the name list. Numbers are deliberately not exempted this
+        # way: '123456' is a plausible password.
+        InModuleScope UagOrchestrator {
+            Test-UagSecretValue -Name 'rootPassword' -Value 'false' | Should -BeFalse
+            Test-UagSecretValue -Name 'rootPassword' -Value '123456' | Should -BeTrue
+        }
+    }
+
+    It 'names every exemption, rather than widening the pattern' {
+        # The list is reviewable precisely because it is a list.
+        InModuleScope UagOrchestrator {
+            $script:UagNonSecretKeys.Count | Should -BeGreaterThan 10
+            $script:UagNonSecretKeys | Should -Not -Contain 'rootPassword'
+            $script:UagNonSecretKeys | Should -Not -Contain 'pemPrivKey'
+        }
+    }
+}

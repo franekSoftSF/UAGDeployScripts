@@ -55,7 +55,9 @@
                 <StackPanel Grid.Column="0" Orientation="Horizontal">
                     <Button x:Name="AddFilesButton" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,0" />
                     <Button x:Name="AddFolderButton" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,0" />
-                    <Button x:Name="RemoveButton" Style="{DynamicResource SubtleButton}" IsEnabled="False" />
+                    <Button x:Name="EditButton" Style="{DynamicResource SecondaryButton}"
+                    Margin="0,0,8,0" />
+            <Button x:Name="RemoveButton" Style="{DynamicResource SubtleButton}" IsEnabled="False" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal">

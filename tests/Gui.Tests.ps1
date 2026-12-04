@@ -546,9 +546,20 @@ Describe 'GUI shell' -Skip:(-not $script:IsSta) {
             }
         }
 
-        It 'states on its own face that it cannot deploy' {
+        It 'states on its own face what it cannot touch' {
+            # The promise moved when the editor arrived: this part of the interface now
+            # writes files, so 'cannot create an appliance' became 'cannot touch a
+            # hypervisor'. The claim has to stay precise, not merely reassuring.
             $notice = Get-UiControl -Root $script:Window -Name 'PhaseNotice'
-            $notice.Text | Should -Match 'cannot create an appliance'
+            $notice.Text | Should -Match 'hypervisor'
+            $notice.Text | Should -Match 'command line'
+        }
+
+        It 'does not claim the interface changes nothing at all' {
+            # It changes definition files now. A notice that still said otherwise would
+            # be worse than no notice.
+            $notice = Get-UiControl -Root $script:Window -Name 'PhaseNotice'
+            $notice.Text | Should -Match 'edits'
         }
     }
 
@@ -644,6 +655,99 @@ Describe 'GUI shell' -Skip:(-not $script:IsSta) {
             Get-UiViewError -Key 'Settings' | Should -BeNullOrEmpty
 
             InModuleScope UagGui { Test-UiShellNavigating | Should -BeFalse }
+        }
+    }
+
+    Context 'the appliance editor' {
+        # The editor is a dialog, so Start-UagGui.ps1 -Verify never reaches it: it builds
+        # the five screens and stops. Everything about it that can be checked without a
+        # message loop is checked here, because the alternative is finding out when a
+        # user double-clicks a row.
+
+        BeforeAll {
+            $script:EditorIni = Join-Path $script:TestHome 'editor-sample.ini'
+            [System.IO.File]::WriteAllText($script:EditorIni, @'
+# Keep me.
+[General]
+name=uag-editor
+deploymentOption=onenic
+ip0=192.0.2.10
+
+[Horizon]
+gatewayLocation=external
+
+[Orchestrator]
+provider=Proxmox
+'@, [System.Text.UTF8Encoding]::new($false))
+        }
+
+        It 'parses its XAML and resolves every control it wires' {
+            $dialog = Import-UiXaml 'Views/ApplianceEditorDialog.xaml'
+            foreach ($name in @('DialogTitle', 'FilePath', 'WriteNotice', 'SettingGrid', 'ValueBox',
+                    'DetailTitle', 'DetailSection', 'DetailReadBy', 'SelectHint', 'ValueLabel',
+                    'AddSectionBox', 'AddKeyBox', 'AddIndexBox', 'AddButton', 'RemoveButton',
+                    'SaveButton', 'CancelButton', 'MessageText', 'ColSection', 'ColName',
+                    'ColValue', 'ColState')) {
+                { Get-UiControl -Root $dialog -Name $name } | Should -Not -Throw -Because "the editor wires $name"
+            }
+        }
+
+        It 'turns a setting into a row the grid can show' {
+            $row = @(Get-UagApplianceSetting -Path $script:EditorIni | Format-UagSettingRow)[0]
+            $row.Section | Should -Be 'General'
+            $row.StateText | Should -Not -BeNullOrEmpty
+            $row.Original | Should -Be $row.Value -Because 'an unedited row must compare equal to itself'
+        }
+
+        It 'colours an unrecognised key amber, never red' {
+            # Neither vocabulary is exhaustive, so 'unknown' is a remark, not a fault.
+            $path = Join-Path $script:TestHome 'editor-unknown.ini'
+            [System.IO.File]::WriteAllText($path, "[Horizon]`nnoSuchKeyAnywhere=1`n", [System.Text.UTF8Encoding]::new($false))
+            $row = @(Get-UagApplianceSetting -Path $path | Format-UagSettingRow)[0]
+            $row.State | Should -Be 'Warn'
+            $row.State | Should -Not -Be 'Fail'
+        }
+
+        It 'offers the editor only for a single selection' {
+            # The views are shared across these contexts, so this puts back exactly what
+            # it borrowed. A test that leaves a row behind breaks whichever test counts
+            # rows next, and which one that is depends on ordering.
+            Show-UiView -Key 'Appliances'
+            $instance = Get-UiViewInstance -Key 'Appliances'
+            $editButton = Get-UiControl -Root $instance.Root -Name 'EditButton'
+            $grid = Get-UiControl -Root $instance.Root -Name 'ApplianceGrid'
+
+            $before = @($instance.Rows).Count
+            & $instance.AddPaths @($script:EditorIni)
+            try {
+                $grid.UnselectAll()
+                $editButton.IsEnabled | Should -BeFalse -Because 'nothing is selected'
+
+                $grid.SelectedIndex = 0
+                $editButton.IsEnabled | Should -BeTrue
+
+                if (@($instance.Rows).Count -gt 1) {
+                    $grid.SelectAll()
+                    $editButton.IsEnabled | Should -BeFalse -Because 'editing is about one file'
+                }
+            }
+            finally {
+                $added = @($instance.Rows | Where-Object { $_.Path -eq $script:EditorIni })
+                foreach ($row in $added) { $null = $instance.Rows.Remove($row) }
+                $grid.UnselectAll()
+                @($instance.Rows).Count | Should -Be $before
+            }
+        }
+
+        It 'writes through the lossless path, keeping comments' {
+            # The editor's Save goes through Set-UagApplianceSetting. This asserts the
+            # property the whole design rests on, from the interface's side.
+            $null = Set-UagApplianceSetting -Path $script:EditorIni `
+                -Change @{ Section = 'General'; Name = 'ip0'; Value = '192.0.2.55' } -Confirm:$false
+            $text = Get-Content -LiteralPath $script:EditorIni -Raw
+            $text | Should -Match '# Keep me\.'
+            $text | Should -Match 'gatewayLocation=external'
+            $text | Should -Match 'ip0=192\.0\.2\.55'
         }
     }
 

@@ -182,6 +182,7 @@ function New-UagAppliancesView {
     (Get-UiControl -Root $root -Name 'AddFilesButton').Content = Get-UiString 'Appliances.AddFiles'
     (Get-UiControl -Root $root -Name 'AddFolderButton').Content = Get-UiString 'Appliances.AddFolder'
     (Get-UiControl -Root $root -Name 'RemoveButton').Content = Get-UiString 'Appliances.Remove'
+    (Get-UiControl -Root $root -Name 'EditButton').Content = Get-UiString 'Editor.EditButton'
     (Get-UiControl -Root $root -Name 'SelectAllButton').Content = Get-UiString 'Appliances.SelectAll'
     (Get-UiControl -Root $root -Name 'SelectNoneButton').Content = Get-UiString 'Appliances.SelectNone'
     (Get-UiControl -Root $root -Name 'ValidateLocalButton').Content = Get-UiString 'Appliances.ValidateLocal'
@@ -213,6 +214,7 @@ function New-UagAppliancesView {
     $addFilesButton = Get-UiControl -Root $root -Name 'AddFilesButton'
     $addFolderButton = Get-UiControl -Root $root -Name 'AddFolderButton'
     $removeButton = Get-UiControl -Root $root -Name 'RemoveButton'
+    $editButton = Get-UiControl -Root $root -Name 'EditButton'
     $selectAllButton = Get-UiControl -Root $root -Name 'SelectAllButton'
     $selectNoneButton = Get-UiControl -Root $root -Name 'SelectNoneButton'
     $validateLocalButton = Get-UiControl -Root $root -Name 'ValidateLocalButton'
@@ -232,6 +234,9 @@ function New-UagAppliancesView {
 
         $busy = (Test-UiWorkRunning -Name 'appliance:validate')
         $removeButton.IsEnabled = ($count -gt 0) -and -not $busy
+        # Exactly one: editing is about a single file, and a button that silently acts
+        # on the first of several selected rows is a trap.
+        $editButton.IsEnabled = ($count -eq 1) -and -not $busy
         $validateLocalButton.IsEnabled = ($count -gt 0) -and -not $busy
         $validateFullButton.IsEnabled = ($count -gt 0) -and -not $busy
         $selectAllButton.IsEnabled = ($total -gt 0) -and -not $busy
@@ -464,6 +469,34 @@ function New-UagAppliancesView {
             & $updateToolbar
             & $showDetail
         }.GetNewClosure())
+
+    $openEditor = {
+        $selected = @($applianceGrid.SelectedItems)
+        if ($selected.Count -ne 1) {
+            & (Get-UiShellContext).SetStatus (Get-UiString 'Editor.NeedsOne')
+            return
+        }
+
+        $context = Get-UiShellContext
+        $saved = Show-UagApplianceEditor -Owner $context.Window -Path $selected[0].Path
+        if (-not $saved) { return }
+
+        # The file changed, so whatever was validated before is stale. Re-read the row
+        # rather than leaving a result that no longer describes the file on screen.
+        $fresh = New-UagApplianceRow -Path $selected[0].Path
+        $index = $rows.IndexOf($selected[0])
+        if ($index -ge 0) {
+            $rows[$index] = $fresh
+            $applianceGrid.Items.Refresh()
+            $applianceGrid.SelectedItem = $rows[$index]
+        }
+        & $showDetail
+        & $context.SetStatus (Get-UiString 'Editor.Saved' -Format 1, [System.IO.Path]::GetFileName($selected[0].Path), "$($selected[0].Path).bak")
+    }.GetNewClosure()
+
+    $editButton.Add_Click({ & $openEditor }.GetNewClosure())
+    # Double-click a row: the gesture people try first.
+    $applianceGrid.Add_MouseDoubleClick({ & $openEditor }.GetNewClosure())
 
     $selectAllButton.Add_Click({ $applianceGrid.SelectAll() }.GetNewClosure())
     $selectNoneButton.Add_Click({ $applianceGrid.UnselectAll() }.GetNewClosure())

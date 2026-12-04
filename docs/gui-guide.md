@@ -14,13 +14,15 @@ does not exist, the VMID is taken, the image on the node is not the image you th
 is, the vendor bundle is not where the INI says. Finding those on the command line means
 reading output. Finding them here means reading a table.
 
-So this phase of the interface is the part that **inspects, validates and reports**. It
-cannot create an appliance, and it says so on its own front page rather than hiding a
-disabled button somewhere. That restriction is enforced by a test
-(`tests/Gui.Tests.ps1`), not by a comment: no file under `src/GUI` may call
-`Invoke-UagDeployment`, `Remove-UagDeployment`, `New-UagProxmoxAppliance`,
-`New-UagHyperVAppliance`, `Invoke-UagSshCommand` or anything else that changes a
-platform.
+So this phase of the interface is the part that **inspects, validates, edits and
+reports**. It cannot create, change or remove anything on a **hypervisor**, and it says
+so on its own front page rather than hiding a disabled button somewhere.
+
+The word is 'hypervisor', not 'anything', because the editor writes definition files.
+That boundary is enforced by a test (`tests/Gui.Tests.ps1`), not by a comment: no file
+under `src/GUI` may call `Invoke-UagDeployment`, `Remove-UagDeployment`,
+`New-UagProxmoxAppliance`, `New-UagHyperVAppliance`, `Invoke-UagSshCommand` or anything
+else that changes a platform.
 
 Deployment stays on the command line until a real lab run has verified the engine. See
 [ROADMAP.md](../ROADMAP.md) and [lab-validation.md](lab-validation.md).
@@ -75,6 +77,19 @@ No image is ever copied into this repository, into the release package, or into 
 screenshot. The catalogue stores a path and a digest.
 
 ### Appliances
+
+Select a definition and press **Edit**, or double-click it, to open the editor: a form
+over the keys each section defines, so adding one is a choice from a list rather than a
+spelling test. The detail panel says who reads the selected setting — this project, where
+a mistake is caught by validation, or the Omnissa module, where an unrecognised key is
+ignored in silence.
+
+Nothing is written until Save, a `.bak` is made first, and the write is lossless:
+comments, ordering and every section the edit did not touch are kept exactly. A redacted
+secret is shown read-only, because editing a placeholder would write the placeholder.
+
+This is the one part of the interface that writes anything, and it writes **files**. It
+still does not touch a hypervisor.
 
 Load the INI files for a project, then:
 

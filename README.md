@@ -325,15 +325,17 @@ reading a table.
 | --- | --- |
 | Hypervisors | The capability matrix. What is implemented, and by whom. |
 | Image library | Your UAG images, with `vendor verified` separated from `local only`. |
-| Appliances | Load a project's INI files, validate them offline or with preflight, read the resolved plan and every check with its fix. |
+| Appliances | Load a project's INI files, validate them offline or with preflight, read the resolved plan and every check with its fix — and **edit** them, through a form over the keys each section defines. |
 | History | Every recorded run, and the exact list of resources each one created. |
 | Settings | Paths, the Omnissa bundle, and which external tools this machine has. |
 
-**It cannot create an appliance**, and it says so on its own front page rather than
-hiding a disabled button. That is enforced by a test, not by a comment: no file under
-`src/GUI` may call `Invoke-UagDeployment`, `Remove-UagDeployment`, `Invoke-UagSshCommand`
-or anything else that changes a platform. Deployment stays on the command line until a
-real lab run has verified the engine.
+**It cannot touch a hypervisor**, and it says so on its own front page rather than
+hiding a disabled button. The word is 'hypervisor' and not 'anything' because the editor
+writes definition files — a notice that claimed otherwise would be worse than none. The
+boundary is enforced by a test, not by a comment: no file under `src/GUI` may call
+`Invoke-UagDeployment`, `Remove-UagDeployment`, `Invoke-UagSshCommand` or anything else
+that changes a platform. Deployment stays on the command line until a real lab run has
+verified the engine.
 
 To check that it works on a machine without opening a window:
 
