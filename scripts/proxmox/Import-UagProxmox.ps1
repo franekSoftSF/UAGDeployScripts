@@ -917,8 +917,14 @@ try {
     $setting = New-UagSetting -PlainRoot $plainRoot -PlainAdmin $plainAdmin -SettingsJsonContent $settingsJsonContent
     $document = New-CloudConfig -Setting $setting
 
-    $reported = @($setting.Keys | Where-Object { $_ -notmatch 'assword|settingsJSON' })
-    Write-Check 'payload' 'ok' "$($setting.Count) key(s): $($reported -join ', '), and the password(s)."
+    # Hidden by NAME, which over-matches: sshPasswordAccessEnabled holds 'false', not a
+    # password. Listing it is more honest than counting it among 'the password(s)' and
+    # leaving the operator to wonder which eight keys were sent.
+    $secretKeys = @('rootPassword', 'adminPassword', 'settingsJSON')
+    $reported = @($setting.Keys | Where-Object { $_ -notin $secretKeys })
+    $withheld = @($setting.Keys | Where-Object { $_ -in $secretKeys })
+    $tail = if ($withheld.Count -gt 0) { ", and $($withheld -join ' and ') (not shown)" } else { '' }
+    Write-Check 'payload' 'ok' "$($setting.Count) key(s): $($reported -join ', ')$tail."
 
     # Written locally with a restrictive mode, uploaded, then deleted here. The snippet
     # on the node carries the root password, so it is created 600 in a 700 directory.
