@@ -697,37 +697,60 @@ else {
 }
 
 # ---- storages ----
-$storageRaw = (Invoke-Node -Argument @('pvesm', 'status')).StdOut
-$storages = @{}
-foreach ($line in ($storageRaw -split "`r?`n" | Select-Object -Skip 1)) {
-    $fields = $line -split '\s+' | Where-Object { $_ }
-    if ($fields.Count -ge 3) { $storages[$fields[0]] = $fields[2] }
+# 'pvesm status' columns are Name, Type, Status, Total, Used, Available, %.
+$storageState = @{}
+foreach ($line in ((Invoke-Node -Argument @('pvesm', 'status')).StdOut -split "`r?`n" | Select-Object -Skip 1)) {
+    $fields = @($line -split '\s+' | Where-Object { $_ })
+    if ($fields.Count -ge 3) {
+        $storageState[$fields[0]] = [pscustomobject]@{ Type = $fields[1]; Status = $fields[2] }
+    }
+}
+
+# /etc/pve/storage.cfg, parsed once into sections, because three separate greps over it
+# is how the snippet directory came to be read from whichever section happened to carry
+# the first 'path' line.
+$cfg = (Invoke-Node -Argument @('cat', '/etc/pve/storage.cfg')).StdOut
+$storageConfig = @{}
+$currentName = $null
+foreach ($line in ($cfg -split "`r?`n")) {
+    if ($line -match '^(\S+):\s*(\S+)\s*$') {
+        $currentName = $Matches[2]
+        $storageConfig[$currentName] = [pscustomobject]@{ Type = $Matches[1]; Path = $null; Content = $null }
+        continue
+    }
+    if (-not $currentName) { continue }
+    if ($line -match '^\s+path\s+(\S+)\s*$') { $storageConfig[$currentName].Path = $Matches[1] }
+    if ($line -match '^\s+content\s+(.+)$') { $storageConfig[$currentName].Content = $Matches[1].Trim() }
 }
 
 foreach ($pair in @(@{ N = 'disk storage'; S = $DiskStorage }, @{ N = 'snippet storage'; S = $SnippetStorage })) {
-    if ($storages.ContainsKey($pair.S)) {
-        Write-Check $pair.N 'ok' "'$($pair.S)' exists ($($storages[$pair.S]))."
+    if (-not $storageState.ContainsKey($pair.S)) {
+        Write-Check $pair.N 'fail' "'$($pair.S)' is not a storage on $nodeName." `
+            "Storages found: $(($storageState.Keys | Sort-Object) -join ', ')"
+        continue
+    }
+
+    $state = $storageState[$pair.S]
+    if ($state.Status -eq 'active') {
+        Write-Check $pair.N 'ok' "'$($pair.S)' is active ($($state.Type))."
     }
     else {
-        Write-Check $pair.N 'fail' "'$($pair.S)' is not a storage on $nodeName." "Storages found: $(($storages.Keys | Sort-Object) -join ', ')"
+        # A storage that exists but is not active fails later, deep inside qm, with a
+        # message about the volume rather than about the storage.
+        Write-Check $pair.N 'fail' "'$($pair.S)' exists ($($state.Type)) but its status is '$($state.Status)'." `
+            "On the node: pvesm status, and bring it up before deploying."
     }
 }
 
 # ---- the snippets content type, which is the usual first failure ----
-$cfg = (Invoke-Node -Argument @('cat', '/etc/pve/storage.cfg')).StdOut
-$inSection = $false
-$snippetContent = $null
-foreach ($line in ($cfg -split "`r?`n")) {
-    if ($line -match '^\S+:\s*(\S+)\s*$') {
-        $inSection = ($Matches[1] -eq $SnippetStorage)
-        continue
-    }
-    if ($inSection -and $line -match '^\s*content\s+(.+)$') { $snippetContent = $Matches[1].Trim() }
-}
+$snippetEntry = $storageConfig[$SnippetStorage]
+$snippetContent = if ($snippetEntry) { $snippetEntry.Content } else { $null }
 if ($snippetContent -and ($snippetContent -split ',' | ForEach-Object { $_.Trim() }) -contains 'snippets') {
     Write-Check 'snippets' 'ok' "'$SnippetStorage' accepts snippets."
 }
 else {
+    # The existing content types are preserved: 'pvesm set --content snippets' alone
+    # would REPLACE them and take iso and backup off that storage.
     $merged = if ($snippetContent) { "$snippetContent,snippets" } else { 'snippets' }
     Write-Check 'snippets' 'fail' "'$SnippetStorage' does not accept the 'snippets' content type." `
         "On the node: pvesm set $SnippetStorage --content $merged"
@@ -867,10 +890,13 @@ try {
 
     # Written locally with a restrictive mode, uploaded, then deleted here. The snippet
     # on the node carries the root password, so it is created 600 in a 700 directory.
-    $snippetDir = "/var/lib/vz/snippets"
-    if ($SnippetStorage -ne 'local') {
-        $pathLine = ($cfg -split "`r?`n" | Where-Object { $_ -match '^\s*path\s' }) | Select-Object -First 1
-        if ($pathLine -and $pathLine -match '^\s*path\s+(\S+)') { $snippetDir = "$($Matches[1])/snippets" }
+    # From the snippet storage's own section. Reading whichever 'path' line came first
+    # in the file would put the seed under a different storage's directory, and qm would
+    # then reference a snippet that is not there.
+    $snippetDir = '/var/lib/vz/snippets'
+    if ($snippetEntry -and $snippetEntry.Path) { $snippetDir = "$($snippetEntry.Path)/snippets" }
+    elseif ($SnippetStorage -ne 'local') {
+        throw "Could not work out where '$SnippetStorage' keeps its files: /etc/pve/storage.cfg gives it no 'path'. Use -SnippetStorage local, or another directory storage."
     }
     $snippetName = "uag-$Vmid.yaml"
     $snippetRemote = "$snippetDir/$snippetName"
