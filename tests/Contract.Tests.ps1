@@ -372,10 +372,15 @@ Describe 'documentation contract' {
         }
     }
 
-    It 'lists every exported command in the README reference table' {
+    It 'lists every exported command in the command reference' {
         # Collected rather than asserted one by one, so a failure names the missing
-        # commands instead of printing the whole README.
-        $text = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'README.md') -Raw
+        # commands instead of printing the whole document.
+        #
+        # This moved out of the README in 1.0.1: the README is now about the standalone
+        # Proxmox scripts, and a table of 30-odd module commands in it implied the module
+        # was the thing being shipped. The guarantee is unchanged - every exported command
+        # must be documented - only the file it is enforced against.
+        $text = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'docs/command-reference.md') -Raw
         $missing = @($script:Commands.Name | Where-Object { $text -notmatch [regex]::Escape($_) })
         $missing -join ', ' | Should -BeNullOrEmpty
     }

@@ -245,7 +245,7 @@ trap {
     exit 1
 }
 
-$script:ToolVersion = '1.0.0'
+$script:ToolVersion = '1.0.1'
 $script:Smbios = 'manufacturer=RedHat,product=OpenShift'
 $script:Created = [System.Collections.Generic.List[string]]::new()
 

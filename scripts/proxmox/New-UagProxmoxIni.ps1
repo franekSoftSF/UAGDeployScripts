@@ -140,6 +140,10 @@ param(
     [switch] $EnableContentGateway,
 
     [string] $HorizonUrl,
+
+    # Pins the Connection Server certificate. Without it the appliance must trust the
+    # backend through a CA instead.
+    [ValidatePattern('^(sha1|sha256):[0-9a-fA-F ]+$')] [string] $HorizonThumbprint,
     [ValidateRange(8, 128)] [int] $AdminPasswordMinLength = 14,
     [switch] $Force
 )
@@ -389,9 +393,20 @@ if ($HorizonUrl) {
     & $add "blastExternalUrl=https://$($interfaces[0].Ip):443"
     & $add "tunnelExternalUrl=https://$($interfaces[0].Ip):443"
     & $add ''
-    & $add '# Empty means the backend certificate is not pinned. Acceptable in a lab, not'
-    & $add '# beyond one: set a thumbprint, or give the appliance a CA it trusts.'
-    & $add 'proxyDestinationUrlThumbprints='
+    if ($HorizonThumbprint) {
+        & $add '# The Connection Server certificate this appliance will accept.'
+        & $add "proxyDestinationUrlThumbprints=$HorizonThumbprint"
+    }
+    else {
+        # Written commented out rather than as an empty value. An empty value is not a
+        # way of saying 'unpinned' - the vendor module and this tool both read a key with
+        # no value as a key that was never set, so the two spellings mean the same thing
+        # and only one of them produces a parser warning.
+        & $add '# The backend certificate is not pinned, which is acceptable in a lab and not'
+        & $add '# beyond one. Either give the appliance a CA it trusts, or uncomment this'
+        & $add '# with the Connection Server thumbprint (-HorizonThumbprint writes it):'
+        & $add '#proxyDestinationUrlThumbprints=sha1:00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff 00 11 22 33'
+    }
 }
 
 if ($SslPfx -or $SslCertificatePem) {
