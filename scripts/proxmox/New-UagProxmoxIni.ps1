@@ -114,6 +114,31 @@ param(
 
     [ValidateSet('Standard', 'Large', 'XL')] [string] $Size = 'Standard',
 
+    # The appliance's own identity, which is NOT the VM name. Left unset, UAG calls
+    # itself 'linux' and puts that in autoAllowedHostHeaderValues.
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.-]{0,23}$')] [string] $UagName,
+
+    # TLS for the appliance. Give a .pfx, or a PEM pair. Paths go into the INI as
+    # written and are resolved beside it, which is where the vendor's samples keep them.
+    [string] $SslPfx,
+    [string] $SslCertificatePem,
+    [string] $SslPrivateKeyPem,
+
+    [string] $AdminPfx,
+    [string] $AdminCertificatePem,
+    [string] $AdminPrivateKeyPem,
+
+    # Workspace ONE. One tenant, then whichever services run on it. The API account's
+    # password is never written here: the Omnissa module asks for it at the console
+    # during the import, so it stays out of this file and off every command line.
+    [string] $Ws1ApiServerUrl,
+    [string] $Ws1ApiUsername,
+    [string] $Ws1OrganizationGroupCode,
+    [string] $Ws1TunnelServerHostname,
+    [switch] $EnableTunnel,
+    [switch] $EnableSecureEmailGateway,
+    [switch] $EnableContentGateway,
+
     [string] $HorizonUrl,
     [ValidateRange(8, 128)] [int] $AdminPasswordMinLength = 14,
     [switch] $Force
@@ -237,6 +262,47 @@ $sizing = switch ($Size) {
 }
 $deploymentOption = $sizing.Option
 
+# A certificate can be named before it has been copied into place, so a missing file is
+# a warning here. Import-UagProxmox.ps1 refuses to run without it, which is the right
+# place to be strict: by then it is needed.
+function Test-CertificateFile {
+    param([string] $Value, [string] $Field)
+    if (-not $Value) { return }
+    $probe = if ([System.IO.Path]::IsPathRooted($Value)) { $Value } else { Join-Path (Split-Path -Parent ([System.IO.Path]::GetFullPath($Path, (Get-Location).ProviderPath))) $Value }
+    if (-not (Test-Path -LiteralPath $probe -PathType Leaf)) {
+        Write-Warning "$Field names '$Value', which is not there yet. Put it beside the INI before importing, or the Omnissa module will stop."
+    }
+}
+
+if ($SslPfx -and ($SslCertificatePem -or $SslPrivateKeyPem)) {
+    throw 'Give -SslPfx or the PEM pair, not both.'
+}
+if (($SslCertificatePem -and -not $SslPrivateKeyPem) -or ($SslPrivateKeyPem -and -not $SslCertificatePem)) {
+    throw '-SslCertificatePem and -SslPrivateKeyPem go together: the module needs the certificate and its key.'
+}
+if ($AdminPfx -and ($AdminCertificatePem -or $AdminPrivateKeyPem)) {
+    throw 'Give -AdminPfx or the admin PEM pair, not both.'
+}
+if (($AdminCertificatePem -and -not $AdminPrivateKeyPem) -or ($AdminPrivateKeyPem -and -not $AdminCertificatePem)) {
+    throw '-AdminCertificatePem and -AdminPrivateKeyPem go together.'
+}
+
+$ws1Enabled = $EnableTunnel -or $EnableSecureEmailGateway -or $EnableContentGateway
+if ($ws1Enabled) {
+    foreach ($pair in @(@{ V = $Ws1ApiServerUrl; N = '-Ws1ApiServerUrl' }, @{ V = $Ws1ApiUsername; N = '-Ws1ApiUsername' }, @{ V = $Ws1OrganizationGroupCode; N = '-Ws1OrganizationGroupCode' })) {
+        if (-not $pair.V) { throw "$($pair.N) is needed when a Workspace ONE service is enabled." }
+    }
+    if ($Ws1ApiServerUrl -notmatch '^https://') {
+        throw "-Ws1ApiServerUrl '$Ws1ApiServerUrl' must start with https://."
+    }
+    if ($EnableTunnel -and -not $Ws1TunnelServerHostname) {
+        throw '-Ws1TunnelServerHostname is needed for the Tunnel service: it is the name clients connect to.'
+    }
+}
+elseif ($Ws1ApiServerUrl -or $Ws1ApiUsername -or $Ws1OrganizationGroupCode -or $Ws1TunnelServerHostname) {
+    throw 'Workspace ONE details were given but no service was enabled. Add -EnableTunnel, -EnableSecureEmailGateway or -EnableContentGateway.'
+}
+
 if ($HorizonUrl -and $HorizonUrl -notmatch '^https://') {
     throw "-HorizonUrl '$HorizonUrl' must start with https://. UAG will not proxy to a plaintext Connection Server."
 }
@@ -275,6 +341,12 @@ $add = { param([string] $Line) $lines.Add($Line) }
 & $add '[General]'
 & $add ''
 & $add "name=$Name"
+if ($UagName) {
+    & $add ''
+    & $add "# The appliance's own identity, separate from the VM name. It lands in"
+    & $add '# autoAllowedHostHeaderValues, so clients must reach the appliance by it.'
+    & $add "uagName=$UagName"
+}
 & $add ''
 & $add "# $($interfaces.Count) interface(s), $Size size: $($sizing.Cores) vCPU and $($sizing.MemoryMb) MB."
 & $add '# Import-UagProxmox.ps1 reads this field and creates the VM to match.'
@@ -322,6 +394,79 @@ if ($HorizonUrl) {
     & $add 'proxyDestinationUrlThumbprints='
 }
 
+if ($SslPfx -or $SslCertificatePem) {
+    Test-CertificateFile -Value $SslPfx -Field '-SslPfx'
+    Test-CertificateFile -Value $SslCertificatePem -Field '-SslCertificatePem'
+    Test-CertificateFile -Value $SslPrivateKeyPem -Field '-SslPrivateKeyPem'
+
+    & $add ''
+    & $add '[SSLCert]'
+    & $add ''
+    & $add '# TLS for the appliance itself, on 443. Paths are resolved beside this file.'
+    & $add '# A PFX passphrase, if the file has one, is asked for during the import and'
+    & $add '# is never written here.'
+    if ($SslPfx) { & $add "pfxCerts=$SslPfx" }
+    else {
+        & $add "pemCerts=$SslCertificatePem"
+        & $add "pemPrivKey=$SslPrivateKeyPem"
+    }
+}
+
+if ($AdminPfx -or $AdminCertificatePem) {
+    Test-CertificateFile -Value $AdminPfx -Field '-AdminPfx'
+    Test-CertificateFile -Value $AdminCertificatePem -Field '-AdminCertificatePem'
+    Test-CertificateFile -Value $AdminPrivateKeyPem -Field '-AdminPrivateKeyPem'
+
+    & $add ''
+    & $add '[SSLCertAdmin]'
+    & $add ''
+    & $add '# TLS for the Admin UI on 9443. A separate certificate from the one above,'
+    & $add '# because the Admin UI is usually reached by a different name.'
+    if ($AdminPfx) { & $add "pfxCerts=$AdminPfx" }
+    else {
+        & $add "pemCerts=$AdminCertificatePem"
+        & $add "pemPrivKey=$AdminPrivateKeyPem"
+    }
+}
+
+if ($ws1Enabled) {
+    & $add ''
+    & $add '[Airwatch]'
+    & $add ''
+    & $add '# The Workspace ONE tenant. No password here, by design: the Omnissa module'
+    & $add '# asks for the API account password while the import runs, so it never'
+    & $add '# reaches this file or any command line.'
+    & $add "tunnelGatewayEnabled=$($EnableTunnel.IsPresent.ToString().ToLowerInvariant())"
+    & $add "secureEmailGatewayEnabled=$($EnableSecureEmailGateway.IsPresent.ToString().ToLowerInvariant())"
+    & $add "contentGatewayEnabled=$($EnableContentGateway.IsPresent.ToString().ToLowerInvariant())"
+    & $add "apiServerUrl=$Ws1ApiServerUrl"
+    & $add "apiServerUsername=$Ws1ApiUsername"
+    & $add "organizationGroupCode=$Ws1OrganizationGroupCode"
+    if ($EnableTunnel) {
+        & $add ''
+        & $add '# The name Tunnel clients connect to. Must match the certificate above.'
+        & $add "airwatchServerHostname=$Ws1TunnelServerHostname"
+    }
+
+    if ($EnableSecureEmailGateway) {
+        & $add ''
+        & $add '[AirwatchSecureEmailGateway]'
+        & $add ''
+        & $add "apiServerUrl=$Ws1ApiServerUrl"
+        & $add "apiServerUsername=$Ws1ApiUsername"
+        & $add "organizationGroupCode=$Ws1OrganizationGroupCode"
+    }
+
+    if ($EnableContentGateway) {
+        & $add ''
+        & $add '[AirWatchContentGateway]'
+        & $add ''
+        & $add "apiServerUrl=$Ws1ApiServerUrl"
+        & $add "apiServerUsername=$Ws1ApiUsername"
+        & $add "organizationGroupCode=$Ws1OrganizationGroupCode"
+    }
+}
+
 & $add ''
 & $add '[Proxmox]'
 & $add ''
@@ -351,6 +496,19 @@ foreach ($nic in $interfaces) {
 }
 Write-Host ("   {0,-14} {1}" -f 'gateway', "$Gateway (via eth0)")
 Write-Host ("   {0,-14} {1}" -f 'size', "$deploymentOption - $($sizing.Cores) vCPU, $($sizing.MemoryMb) MB")
+if ($UagName) { Write-Host ("   {0,-14} {1}" -f 'uagName', $UagName) }
+$certNote = @()
+if ($SslPfx -or $SslCertificatePem) { $certNote += 'appliance' }
+if ($AdminPfx -or $AdminCertificatePem) { $certNote += 'admin UI' }
+if ($certNote.Count -gt 0) { Write-Host ("   {0,-14} {1}" -f 'certificates', ($certNote -join ', ')) }
+if ($ws1Enabled) {
+    $services = @()
+    if ($EnableTunnel) { $services += 'Tunnel' }
+    if ($EnableSecureEmailGateway) { $services += 'SEG' }
+    if ($EnableContentGateway) { $services += 'Content Gateway' }
+    Write-Host ("   {0,-14} {1}" -f 'workspace one', "$($services -join ', ') on $Ws1ApiServerUrl")
+    Write-Host ("   {0,-14} {1}" -f '', 'the API password is asked for during the import') -ForegroundColor DarkGray
+}
 Write-Host ("   {0,-14} {1}" -f 'dns', ($Dns -join ', '))
 if ($HorizonUrl) {
     Write-Host ("   {0,-14} {1}" -f 'horizon', $HorizonUrl)

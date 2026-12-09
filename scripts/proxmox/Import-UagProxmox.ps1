@@ -859,6 +859,73 @@ function Resolve-VendorModule {
     throw "No uagdeploy.psm1 under '$BundlePath'. Point -VendorBundle at the folder you extracted the Omnissa zip into."
 }
 
+# Keys whose value is a FILE the Omnissa module opens. It checks them itself, but only
+# once it is already running, and it reports the failure by calling Exit - so a missing
+# certificate surfaces after the image is staged rather than before.
+$script:UagIniFileKeys = @(
+    'pemCerts', 'pemPrivKey', 'pfxCerts'
+    'encodedCredentialsFile', 'metadataXmlFile'
+    'mqttClientCertCertPem', 'mqttClientCertKeyPem', 'mqttServerCACertPem'
+    'syslogServerCACertPem', 'syslogClientCertPemV2', 'syslogClientCertKeyPemV2'
+    'wazuhAgentCertificate', 'wazuhAgentKey', 'wazuhServerCACertificate'
+)
+
+# Sections whose integration account password the module asks for at the console. Naming
+# them up front means the operator knows what is coming before a 6 GB upload, instead of
+# discovering it when a prompt appears mid-run.
+$script:UagPromptingSection = [ordered]@{
+    'Airwatch'                       = 'Workspace ONE API server password'
+    'AirwatchSecureEmailGateway'     = 'Secure Email Gateway API password'
+    'AirWatchContentGateway'         = 'Content Gateway API password'
+    'RADIUSAuth'                     = 'RADIUS shared secret'
+    'SecurIDAuth'                    = 'RSA SecurID node secret'
+    'SnmpSettings'                   = 'SNMP community name or SNMPv3 password'
+}
+
+function Test-UagIniReference {
+    <#
+        .SYNOPSIS
+            Checks the files an INI points at, and says which prompts to expect.
+        .DESCRIPTION
+            Paths are resolved the way the Omnissa module resolves them: relative to the
+            directory holding the INI, which is where its own samples keep certificates.
+    #>
+    param($Ini, [Parameter(Mandatory = $true)] [string] $IniFilePath)
+
+    if (-not $Ini) { return }
+    $base = Split-Path -Parent ([System.IO.Path]::GetFullPath($IniFilePath))
+
+    $missing = [System.Collections.Generic.List[string]]::new()
+    $found = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($sectionName in $Ini.Keys) {
+        foreach ($key in $script:UagIniFileKeys) {
+            $value = Get-IniValue $Ini $sectionName $key
+            if (-not $value) { continue }
+            $full = if ([System.IO.Path]::IsPathRooted($value)) { $value } else { Join-Path $base $value }
+            if (Test-Path -LiteralPath $full -PathType Leaf) { $found.Add("[$sectionName] $key") }
+            else { $missing.Add("[$sectionName] $key = '$value'") }
+        }
+    }
+
+    if ($missing.Count -gt 0) {
+        Write-Check 'ini files' 'fail' "$($missing.Count) file(s) the INI points at are not there: $($missing -join '; ')." `
+            "Paths are relative to $base, which is where the vendor's samples keep them."
+    }
+    elseif ($found.Count -gt 0) {
+        Write-Check 'ini files' 'ok' "$($found.Count) referenced file(s) present: $($found -join ', ')."
+    }
+
+    $prompts = [System.Collections.Generic.List[string]]::new()
+    foreach ($entry in $script:UagPromptingSection.GetEnumerator()) {
+        if ($Ini.Contains($entry.Key)) { $prompts.Add($entry.Value) }
+    }
+    if ($prompts.Count -gt 0) {
+        Write-Check 'prompts' 'warn' "the Omnissa module will ask for: $($prompts -join '; ')." `
+            'Have them ready. They are typed at its prompt and never appear on a command line.'
+    }
+}
+
 function New-SettingsJson {
     <#
         Builds settingsJSON by calling the Omnissa module in a CHILD PROCESS.
@@ -890,7 +957,13 @@ function New-SettingsJson {
         if (-not $pwshPath) { $pwshPath = 'pwsh' }
 
         Write-Host '   calling the Omnissa module; answer any prompt it shows.' -ForegroundColor DarkGray
-        $child = Start-Process -FilePath $pwshPath -NoNewWindow -Wait -PassThru -ArgumentList @(
+        # The vendor module does Test-Path on the bare value of pemCerts, pfxCerts and
+        # friends, so a relative path in the INI is resolved against the child's working
+        # directory. The vendor's own samples put the certificates beside the INI, so
+        # that is where the child starts - not wherever the operator happened to be.
+        $iniDirectory = Split-Path -Parent ([System.IO.Path]::GetFullPath($IniFilePath))
+
+        $child = Start-Process -FilePath $pwshPath -NoNewWindow -Wait -PassThru -WorkingDirectory $iniDirectory -ArgumentList @(
             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath,
             '-BuildSettingsJsonOnly',
             '-SshTarget', 'unused', '-Vmid', '100', '-Name', 'unused',
@@ -1109,6 +1182,9 @@ else {
     Write-Check 'snippets' 'fail' "'$SnippetStorage' does not accept the 'snippets' content type." `
         "On the node: pvesm set $SnippetStorage --content $merged"
 }
+
+# ---- files the INI points at, and the prompts it implies ----
+if ($ini) { Test-UagIniReference -Ini $ini -IniFilePath $IniFile }
 
 # ---- bridge ----
 $bridges = @((Invoke-Node -Argument @('sh', '-c', "ls /sys/class/net | grep -E '^vmbr'")).StdOut -split "`r?`n" | Where-Object { $_ })
