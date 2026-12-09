@@ -632,6 +632,12 @@ Write-Host '  Proxmox VE is not a platform Omnissa lists as supported for UAG. L
 # mean editing the file.
 $ini = $null
 $vendorModuleFile = $null
+
+# $PSBoundParameters only knows what came from the command line, and $Vlan is 0 rather
+# than absent when unset, so neither answers "should net0 be tagged?" once the INI can
+# supply it too. This flag does, and every later decision reads it.
+$script:UseVlan = $PSBoundParameters.ContainsKey('Vlan')
+
 if ($IniFile) {
     if (-not (Test-Path -LiteralPath $IniFile)) { throw "-IniFile '$IniFile' was not found." }
     $IniFile = (Resolve-Path -LiteralPath $IniFile).Path
@@ -645,6 +651,31 @@ if ($IniFile) {
         # The vendor accepts either spelling and so does this.
         $Dns = Get-IniValue $ini 'General' 'DNS'
         if (-not $Dns) { $Dns = Get-IniValue $ini 'General' 'dns' }
+    }
+
+    # [Proxmox] is this project's own section, for node-level choices the Omnissa module
+    # neither reads nor objects to (checked against uagdeploy 26.09.1). A command-line
+    # argument still wins, so recording the usual case here costs no flexibility.
+    #
+    # -Bridge has a default, so "was it given?" cannot be asked of its value.
+    if (-not $PSBoundParameters.ContainsKey('Bridge')) {
+        $iniBridge = Get-IniValue $ini 'Proxmox' 'bridge'
+        if ($iniBridge) { $Bridge = $iniBridge }
+    }
+
+    if (-not $script:UseVlan) {
+        $iniVlan = Get-IniValue $ini 'Proxmox' 'vlan'
+        if ($iniVlan) {
+            $parsedVlan = 0
+            if (-not [int]::TryParse($iniVlan, [ref] $parsedVlan)) {
+                throw "[Proxmox] vlan='$iniVlan' is not a number. Give a VLAN id between 1 and 4094, or remove the line."
+            }
+            if ($parsedVlan -lt 1 -or $parsedVlan -gt 4094) {
+                throw "[Proxmox] vlan=$parsedVlan is outside 1-4094."
+            }
+            $Vlan = $parsedVlan
+            $script:UseVlan = $true
+        }
     }
 }
 
@@ -1019,7 +1050,7 @@ $create.AddRange([string[]]@('--serial0', 'socket'))
 if (-not $NoSmbios) { $create.AddRange([string[]]@('--smbios1', $script:Smbios)) }
 
 $netSpec = "virtio,bridge=$Bridge"
-if ($PSBoundParameters.ContainsKey('Vlan')) { $netSpec += ",tag=$Vlan" }
+if ($script:UseVlan) { $netSpec += ",tag=$Vlan" }
 $create.AddRange([string[]]@('--net0', $netSpec))
 
 $null = Invoke-Node -Argument $create.ToArray()
@@ -1077,7 +1108,7 @@ $net0 = ($config -split "`r?`n" | Where-Object { $_ -match '^net0:' }) | Select-
 if (-not $net0) {
     $problems.Add('no net0')
 }
-elseif ($PSBoundParameters.ContainsKey('Vlan')) {
+elseif ($script:UseVlan) {
     if ($net0 -match "tag=$Vlan(\b|,|$)") { Write-Check 'vlan' 'ok' "net0 carries tag=$Vlan." }
     else { $problems.Add("net0 should carry tag=$Vlan but reads: $net0") }
 }
