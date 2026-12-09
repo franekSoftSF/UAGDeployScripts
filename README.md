@@ -52,6 +52,17 @@ their order and the conditions under which each is emitted come from the Omnissa
 
 ## Quick start (Proxmox VE)
 
+> **There are two ways to use this, and they are not equally proven.**
+>
+> **[`scripts/proxmox/`](docs/proxmox-standalone.md) — two plain PowerShell 7 files, no
+> module.** This is the path that has been run end to end against a real node and
+> confirmed from the appliance's own exported settings. Copy the two files anywhere and
+> run them. If you want a working appliance, start there.
+>
+> **The `UagOrchestrator` module**, below, does the same job across several platforms
+> with state tracking, batches and a desktop interface. It reproduces the same procedure
+> but has not been run against a real node.
+
 ### 1. Prerequisites
 
 | On your Windows workstation | On the Proxmox node |
@@ -389,6 +400,10 @@ provides:
 smbios1=manufacturer=RedHat,product=OpenShift
 ```
 
+Verified on the appliance itself: `uag_sysconfig` logs `Detected OpenShift with KVM
+hypervisor`, and `/sys/class/dmi/id/sys_vendor` reads `RedHat`. The workaround reaches
+UAG's own code, not merely the kernel.
+
 This is a platform-detection workaround for a lab. It does **not** make Proxmox an
 OpenShift platform and this project does not claim that it does. It must be in place
 before the first boot of a fresh disk; changing it after a failed attempt is not the same
@@ -524,7 +539,8 @@ Get-Help Invoke-UagDeployment -Full
 | [docs/architecture.md](docs/architecture.md) | Module layout, provider contract, design decisions |
 | [docs/providers.md](docs/providers.md) | Every platform: mechanism, capabilities, limits |
 | [docs/ini-reference.md](docs/ini-reference.md) | Every INI key this tool reads, and which it does not |
-| [docs/proxmox-guide.md](docs/proxmox-guide.md) | Proxmox step by step, including the manual equivalent |
+| [docs/proxmox-standalone.md](docs/proxmox-standalone.md) | **The two scripts that have actually been run end to end.** No module needed |
+| [docs/proxmox-guide.md](docs/proxmox-guide.md) | Proxmox step by step through the module, including the manual equivalent |
 | [docs/hyperv-vlan-guide.md](docs/hyperv-vlan-guide.md) | Hyper-V VLAN, native vs delegated |
 | [docs/gui-guide.md](docs/gui-guide.md) | The desktop interface: five screens, and what it deliberately cannot do |
 | [docs/secrets-guide.md](docs/secrets-guide.md) | Vault references instead of passwords, and why an INI may hold one but not the other |
@@ -595,10 +611,17 @@ say so rather than quietly passing.
 
 ## Limitations, stated plainly
 
-- **Nothing in this repository has been verified end to end against a real platform by
-  automated test.** The Proxmox procedure it automates was performed by hand once, on
-  Proxmox VE 9.2.2 with UAG 26.09.1. The native Hyper-V provider has never run on a real
-  host. Treat every first run as a lab experiment.
+- **One path is verified; the rest is not.** `scripts/proxmox/Import-UagProxmox.ps1` has
+  been run end to end against Proxmox VE 9.2.2 with UAG 26.09.1 — single NIC, static
+  IPv4 — and the result confirmed from the appliance's own exported settings. What that
+  covers, and the several things it does not, is listed in
+  [docs/proxmox-standalone.md](docs/proxmox-standalone.md#what-is-verified). The
+  `UagOrchestrator` module reproduces the same procedure but has **not** been run that
+  way. The native Hyper-V provider has never run on a real host. Treat every first run as
+  a lab experiment.
+- **`settingsJSON` is mandatory on Proxmox.** Without it the appliance hangs on first
+  boot instead of coming up unconfigured, so the Omnissa bundle is required rather than
+  optional. Measured, not assumed.
 - **Proxmox is not supported by Omnissa.** The SMBIOS workaround is deliberate platform
   misidentification for a lab.
 - **IPv6 is not available over a cloud-init seed.** No Omnissa cloud-init script sends

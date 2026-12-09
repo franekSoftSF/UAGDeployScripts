@@ -1,8 +1,70 @@
 # Changelog
 
-Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project
-uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and is pre-1.0: the
-public surface may still change.
+Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+**What 1.0 covers.** The standalone Proxmox scripts in `scripts/proxmox/` are stable:
+their parameters and INI contract will not break without a major version. The
+`UagOrchestrator` module is still 0.x and its surface may change — it reproduces the same
+procedure across more platforms, but has never been run against a real node.
+
+## [1.0.0] — 2026-12-09
+
+The first release with a path that has actually been run, start to finish, against a
+real Proxmox node — and verified from the appliance's own exported configuration rather
+than from the script's own output.
+
+### Added — two scripts that need nothing else
+
+`scripts/proxmox/Import-UagProxmox.ps1` and `scripts/proxmox/New-UagProxmoxIni.ps1`:
+plain PowerShell 7 files that import a UAG appliance onto Proxmox VE. No module import,
+no installation, nothing to copy beside them. Documented in
+[docs/proxmox-standalone.md](docs/proxmox-standalone.md).
+
+The generator writes the INI that both the importer and the Omnissa module read, and
+validates the addressing first: each address a real dotted quad, the netmask contiguous,
+the gateway inside eth0's subnet. A gateway on the wrong side of the mask produces an
+appliance that boots perfectly and answers nothing.
+
+One to three NICs, a bridge and optional 802.1Q tag per interface, and the `-large` and
+`-XL` sizes. Certificates for the appliance and the Admin UI, as a PFX or a PEM pair.
+Workspace ONE Tunnel, Secure Email Gateway and Content Gateway.
+
+No password is ever written to the INI or passed on a command line. The importer prompts
+for the appliance passwords; the Omnissa module prompts for integration account
+passwords in a child process that inherits the console.
+
+### Fixed — `settingsJSON` is mandatory, and its absence hangs the appliance
+
+Found by running it. With no `settingsJSON` key in the seed, `uag_sysconfig` spins on
+`openshiftenv -k settingsJSON` at 100% CPU and never finishes first boot: no static
+address, no root password, no `uag_supervisord`. The appliance answers on DHCP and looks
+half-configured. It is stuck, and the seed is read once, so the key cannot be supplied
+afterwards.
+
+Four documents in this repository claimed the opposite — that omitting it gave a booting
+appliance with networking and passwords. They were wrong and are corrected. The importer
+now refuses to build such a seed.
+
+### Fixed — the payload was a hand-picked eight keys
+
+The vendor's OpenShift path forwards 45 `[General]` keys in a fixed order with per-key
+emission rules. An INI saying `adminPasswordPolicyMinLen=14` or
+`osLoginUsername=svcadmin` produced an appliance that had never heard of either. A key
+the tool does not recognise is now named in a warning instead of dropped in silence,
+because a misspelling and an unsupported key used to fail identically and invisibly.
+
+### Verified
+
+Proxmox VE 9.2.2, UAG 26.09.1, single NIC, static IPv4. The SMBIOS workaround reaches
+UAG's own code (`Detected OpenShift with KVM hypervisor`), the NoCloud seed is found on
+`/dev/sr0`, the payload lands where UAG reads it, and the addressing, passwords,
+`osLoginUsername` and the **contents of `settingsJSON`** are all applied — confirmed in
+the appliance's exported settings, not inferred.
+
+Multi-NIC, VLAN tagging, certificates, Workspace ONE, the larger sizes and IPv6 are
+covered by tests and have never run on hardware. The list is in
+[docs/proxmox-standalone.md](docs/proxmox-standalone.md#what-is-verified).
 
 ## [0.6.1] — 2026-12-04
 

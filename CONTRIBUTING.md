@@ -4,8 +4,12 @@
 
 Not code. This project's single biggest weakness is that **nothing in it has been verified
 end to end against a real platform by an automated test.** The Proxmox procedure was
-performed by hand once; the code that reproduces it has not been. The native Hyper-V
-provider has never run on a real host.
+run end to end by `scripts/proxmox/Import-UagProxmox.ps1` on Proxmox VE 9.2.2 with UAG
+26.09.1, single NIC and static IPv4, and confirmed from the appliance's exported
+settings. Multi-NIC, VLAN tagging, certificates, Workspace ONE and the larger sizes are
+covered by tests and have never run on hardware. The `UagOrchestrator` module reproduces
+the same procedure but has not been run against a real node. The native Hyper-V provider
+has never run on a real host.
 
 So if you run this against your lab and tell us what happened, you have done more for the
 project than most pull requests would. **Including, and especially, if it failed.**

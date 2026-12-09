@@ -389,10 +389,31 @@ Describe 'documentation contract' {
         $found | Should -BeTrue -Because 'the README must say plainly that Omnissa does not support Proxmox for UAG'
     }
 
-    It 'warns in the README that nothing is verified end to end against a real platform' {
+    It 'scopes the verification claim in the README instead of generalising it' {
+        # Until 1.0.0 this asserted that NOTHING was verified. One path now is, which is
+        # harder to state honestly than the old blanket claim: the risk is no longer
+        # overstating the danger but understating it. So the README must still say, in the
+        # same breath, what the verified run did not cover.
         $text = (Get-Content -LiteralPath (Join-Path $script:RepoRoot 'README.md') -Raw) -replace '\s*[\r\n]+>?\s*', ' '
-        [bool]($text -match 'has been verified end to end against a real platform') |
-            Should -BeTrue -Because 'the limitation that matters most must be stated, not implied'
+
+        [bool]($text -match 'run end to end against Proxmox VE') |
+            Should -BeTrue -Because 'the one verified path must be named, with the platform it was verified on'
+
+        [bool]($text -match 'module reproduces the same procedure but has \*{0,2}not\*{0,2} been run') |
+            Should -BeTrue -Because 'a reader must not read the standalone result as covering the module'
+
+        [bool]($text -match '[Nn]ever run on a real host') |
+            Should -BeTrue -Because 'the native Hyper-V provider is still unrun and must stay labelled'
+    }
+
+    It 'lists what the verified run did not cover' {
+        $text = (Get-Content -LiteralPath (Join-Path $script:RepoRoot 'docs/proxmox-standalone.md') -Raw) -replace '\s*[\r\n]+>?\s*', ' '
+        [bool]($text -match 'Not verified') |
+            Should -BeTrue -Because 'a verification claim without its limits is worse than no claim'
+        foreach ($gap in @('Multi-NIC', 'VLAN tagging', 'Certificates and Workspace ONE', 'IPv6')) {
+            [bool]($text -match [regex]::Escape($gap)) |
+                Should -BeTrue -Because "'$gap' has never run on hardware and must be named as such"
+        }
     }
 
     It 'states in docs/providers.md that the delegated platforms were not run by this project' {
