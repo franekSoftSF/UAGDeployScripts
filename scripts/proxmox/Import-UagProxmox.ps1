@@ -86,7 +86,9 @@
     VLAN tag for NIC 0. Omitted means untagged.
 
 .PARAMETER RootPassword
-    Appliance root password. Prompted for when omitted. Never an argument on a command
+    Appliance root password, or the password for whatever [General] osLoginUsername
+    names, since configuring one deactivates root. Prompted for when omitted, and the
+    prompt says which account it means. Never an argument on a command
     line: see the note in the code.
 
 .PARAMETER AdminPassword
@@ -128,6 +130,10 @@
 .PARAMETER SettingsJson
     A settingsJSON you built elsewhere, used as-is instead of calling the bundle.
 
+.PARAMETER Force
+    Skip the confirmation before the VM is created. -WhatIf still works as it does
+    anywhere else; this only silences the question.
+
 .PARAMETER Check
     Run preflight and stop. Changes nothing, creates nothing.
 
@@ -159,7 +165,7 @@
 #Requires -Version 7.2
 #Requires -PSEdition Core
 
-[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
+[CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Mandatory = $true)] [string] $SshTarget,
     [Parameter(Mandatory = $true)] [ValidateRange(100, 999999999)] [int] $Vmid,
@@ -181,6 +187,7 @@ param(
     [System.Security.SecureString] $RootPassword,
     [System.Security.SecureString] $AdminPassword,
     [switch] $NoAdminPassword,
+    [switch] $Force,
 
     # Left unset, these follow the INI's deploymentOption: 2/4096 for a plain onenic,
     # 4/16384 for -large, 8/32768 for -XL. Giving either one wins over that.
@@ -214,6 +221,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
+
+# PowerShell localises its own prompts and errors - the ShouldProcess confirmation, the
+# "term is not recognized" text - to the operator's Windows language. This tool's output
+# gets pasted into issues and forum posts, where half a transcript in one language and
+# half in another helps nobody. The script's own strings were always English; this makes
+# the frame around them match. Affects this process only, while it runs.
+[System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::new('en-US')
 
 # A tool reports what went wrong, not where in itself it noticed. The detail is still
 # available with -Verbose or by reading the script; what the operator needs first is the
@@ -1203,7 +1217,17 @@ if ($Check) {
 # 3. Credentials
 # ===========================================================================
 if (-not $RootPassword) {
-    $RootPassword = Read-Host "Appliance root password for '$Name'" -AsSecureString
+    # The payload key stays rootPassword either way - that is the vendor's own spelling -
+    # but the account it sets up is whatever osLoginUsername names, and configuring one
+    # deactivates root. Asking for "the root password" would name an account that will
+    # not exist by the time anyone tries to log in with it.
+    $privilegedUser = Get-IniValue $ini 'General' 'osLoginUsername'
+    if (-not $privilegedUser -or $privilegedUser -eq 'root') {
+        $RootPassword = Read-Host "Appliance root password for '$Name'" -AsSecureString
+    }
+    else {
+        $RootPassword = Read-Host "Appliance '$privilegedUser' password for '$Name' (root login will be deactivated)" -AsSecureString
+    }
     if ($RootPassword.Length -eq 0) { throw 'A root password is required: the UAG payload always carries rootPassword.' }
 }
 if (-not $AdminPassword -and -not $NoAdminPassword) {
@@ -1211,9 +1235,21 @@ if (-not $AdminPassword -and -not $NoAdminPassword) {
     if ($AdminPassword.Length -eq 0) { $AdminPassword = $null }
 }
 
+# -WhatIf is still PowerShell's to handle; the confirmation is ours, so that it reads
+# the same whatever language Windows is installed in.
 if (-not $PSCmdlet.ShouldProcess("$nodeName VMID $Vmid", "Create UAG appliance '$Name'")) {
     Write-Host '  Cancelled. Nothing was created.' -ForegroundColor DarkGray
     exit 0
+}
+
+if (-not $Force) {
+    Write-Host ''
+    Write-Host "  About to create VM $Vmid '$Name' on $nodeName." -ForegroundColor White
+    $answer = Read-Host '  Continue? [y/N]'
+    if ($answer -notmatch '^\s*(y|yes)\s*$') {
+        Write-Host '  Cancelled. Nothing was created.' -ForegroundColor DarkGray
+        exit 0
+    }
 }
 
 # ===========================================================================
@@ -1292,7 +1328,12 @@ or pass -SettingsJson <file> if you built the JSON elsewhere.
     $secretKeys = @('rootPassword', 'adminPassword', 'settingsJSON')
     $reported = @($setting.Keys | Where-Object { $_ -notin $secretKeys })
     $withheld = @($setting.Keys | Where-Object { $_ -in $secretKeys })
-    $tail = if ($withheld.Count -gt 0) { ", and $($withheld -join ' and ') (not shown)" } else { '' }
+    $tail = if ($withheld.Count -gt 0) {
+        $last = $withheld[-1]
+        $spelled = if ($withheld.Count -eq 1) { $last } else { "$($withheld[0..($withheld.Count - 2)] -join ', ') and $last" }
+        ", plus $spelled (not shown)"
+    }
+    else { '' }
     Write-Check 'payload' 'ok' "$($setting.Count) key(s): $($reported -join ', ')$tail."
 
     # Written locally with a restrictive mode, uploaded, then deleted here. The snippet

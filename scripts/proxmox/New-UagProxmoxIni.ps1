@@ -122,6 +122,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# English output whatever the operator's Windows language is, so a transcript pasted
+# into an issue reads the same for everyone. This process only, while it runs.
+[System.Threading.Thread]::CurrentThread.CurrentUICulture = [System.Globalization.CultureInfo]::new('en-US')
+
 # ===========================================================================
 # Addresses
 # ===========================================================================
