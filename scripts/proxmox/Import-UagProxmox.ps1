@@ -168,21 +168,25 @@ param(
     [string] $Image,
     [string] $RemoteImage,
 
-    [string] $Ip,
-    [string] $Netmask,
+    # One entry per NIC, eth0 first. UAG takes one, two or three; -Ip 10.0.0.5,10.1.0.5
+    # is a twonic appliance. The gateway and resolvers are appliance-wide, not per-NIC.
+    [ValidateCount(1, 3)] [string[]] $Ip,
+    [ValidateCount(1, 3)] [string[]] $Netmask,
     [string] $Gateway,
     [string] $Dns,
 
-    [string] $Bridge = 'vmbr0',
-    [ValidateRange(1, 4094)] [int] $Vlan,
+    [ValidateCount(1, 3)] [string[]] $Bridge = @('vmbr0'),
+    [ValidateCount(1, 3)] [int[]] $Vlan,
 
     [System.Security.SecureString] $RootPassword,
     [System.Security.SecureString] $AdminPassword,
     [switch] $NoAdminPassword,
 
-    [ValidateRange(2, 64)] [int] $Cores = 2,
+    # Left unset, these follow the INI's deploymentOption: 2/4096 for a plain onenic,
+    # 4/16384 for -large, 8/32768 for -XL. Giving either one wins over that.
+    [ValidateRange(2, 64)] [int] $Cores,
     [ValidateRange(1, 8)] [int] $Sockets = 1,
-    [ValidateRange(2048, 262144)] [int] $Memory = 4096,
+    [ValidateRange(2048, 262144)] [int] $Memory,
 
     [string] $DiskStorage = 'local-lvm',
     [string] $SnippetStorage = 'local',
@@ -463,39 +467,177 @@ function New-CloudConfig {
     return $sb.ToString()
 }
 
+# Order and emission conditions mirror uagdeployopenshift.ps1 for release 26.09.1,
+# extracted from the bundle rather than written from memory. 'Rule' says when a key is
+# sent at all:
+#
+#   Present    the INI value is non-empty
+#   TrueOnly   the value is exactly 'true'  (the vendor omits the key otherwise)
+#   FalseOnly  the value is exactly 'false' (likewise)
+#   NotRoot    non-empty and not 'root'
+#
+# The rules are not decoration. sshEnabled=false must be ABSENT, not sent as 'false':
+# sending it is a different instruction from omitting it.
+$script:UagKeyOrder = @(
+    @{ Name = 'DNS'; Rule = 'Present' }
+    @{ Name = 'osLoginUsername'; Rule = 'NotRoot' }
+    @{ Name = 'osMaxLoginLimit'; Rule = 'Present' }
+    @{ Name = 'rootPasswordExpirationDays'; Rule = 'Present' }
+    @{ Name = 'passwordPolicyMinLen'; Rule = 'Present' }
+    @{ Name = 'passwordPolicyMinClass'; Rule = 'Present' }
+    @{ Name = 'passwordPolicyDifok'; Rule = 'Present' }
+    @{ Name = 'passwordPolicyUnlockTime'; Rule = 'Present' }
+    @{ Name = 'passwordPolicyFailedLockout'; Rule = 'Present' }
+    @{ Name = 'adminPasswordPolicyFailedLockoutCount'; Rule = 'Present' }
+    @{ Name = 'adminPasswordPolicyMinLen'; Rule = 'Present' }
+    @{ Name = 'adminPasswordPolicyUnlockTime'; Rule = 'Present' }
+    @{ Name = 'adminSessionIdleTimeoutMinutes'; Rule = 'Present' }
+    @{ Name = 'adminMaxConcurrentSessions'; Rule = 'Present' }
+    @{ Name = 'rootSessionIdleTimeoutSeconds'; Rule = 'Present' }
+    @{ Name = 'commandsFirstBoot'; Rule = 'Present' }
+    @{ Name = 'commandsEveryBoot'; Rule = 'Present' }
+    @{ Name = 'defaultGateway'; Rule = 'Present' }
+    @{ Name = 'v6DefaultGateway'; Rule = 'Present' }
+    @{ Name = 'forwardrules'; Rule = 'Present' }
+    @{ Name = 'routes0'; Rule = 'Present' }
+    @{ Name = 'routes1'; Rule = 'Present' }
+    @{ Name = 'routes2'; Rule = 'Present' }
+    @{ Name = 'policyRouteGateway0'; Rule = 'Present' }
+    @{ Name = 'policyRouteGateway1'; Rule = 'Present' }
+    @{ Name = 'policyRouteGateway2'; Rule = 'Present' }
+    @{ Name = 'ceipEnabled'; Rule = 'TrueOnly' }
+    @{ Name = 'dsComplianceOS'; Rule = 'TrueOnly' }
+    @{ Name = 'tlsPortSharingEnabled'; Rule = 'TrueOnly' }
+    @{ Name = 'sshEnabled'; Rule = 'TrueOnly' }
+    @{ Name = 'sshPasswordAccessEnabled'; Rule = 'FalseOnly' }
+    @{ Name = 'sshKeyAccessEnabled'; Rule = 'TrueOnly' }
+    @{ Name = 'sshLoginBannerText'; Rule = 'Present' }
+    @{ Name = 'sshInterface'; Rule = 'Present' }
+    @{ Name = 'sshPort'; Rule = 'Present' }
+    @{ Name = 'secureRandomSource'; Rule = 'Present' }
+    # rootPassword and adminPassword go here, injected below.
+    @{ Name = 'enabledAdvancedFeatures'; Rule = 'Present' }
+    @{ Name = 'gatewaySpec'; Rule = 'Present' }
+    @{ Name = 'configURL'; Rule = 'Present' }
+    @{ Name = 'configKey'; Rule = 'Present' }
+    @{ Name = 'configURLThumbprints'; Rule = 'Present' }
+    @{ Name = 'configURLHttpProxy'; Rule = 'Present' }
+    @{ Name = 'adminCsrSubject'; Rule = 'Present' }
+    @{ Name = 'adminCsrSAN'; Rule = 'Present' }
+    @{ Name = 'additionalDeploymentMetadata'; Rule = 'Present' }
+    # Per-NIC keys and settingsJSON are appended last, in that order.
+)
+
+# [General] keys this tool knows about but does not send: networking it builds itself,
+# and 'name', which names the VM rather than anything inside the appliance. Listing them
+# keeps them out of the "unknown key" warning, where they would be noise.
+$script:UagHandledElsewhere = @(
+    'name', 'deploymentOption', 'deploymentoption'
+    'ip0', 'ip1', 'ip2', 'netmask0', 'netmask1', 'netmask2', 'netMask0', 'netMask1', 'netMask2'
+    'ipMode0', 'ipMode1', 'ipMode2'
+    'dns'
+)
+
+function Test-KeyEmitted {
+    <#
+        Whether a key goes into the payload, given its rule and the INI's value.
+    #>
+    param([string] $Rule, [string] $Value)
+
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
+    switch ($Rule) {
+        'TrueOnly'  { return ($Value.Trim() -eq 'true') }
+        'FalseOnly' { return ($Value.Trim() -eq 'false') }
+        'NotRoot'   { return ($Value.Trim() -ne 'root') }
+        default     { return $true }
+    }
+}
+
 function New-UagSetting {
     <#
-        The settings this tool sends, in the vendor's own order. A deliberately small
-        subset: what it takes to bring the appliance up on the network with a root
-        password, which is what a first run should prove.
+        The settings this tool sends, in the vendor's own order.
+
+        Every [General] key the OpenShift path forwards is forwarded here too. An earlier
+        version sent a hand-picked eight and silently dropped the rest, so an INI that
+        said adminPasswordPolicyMinLen=14 or osLoginUsername=svcadmin got an appliance
+        that had never heard of either.
     #>
     param(
         [string] $PlainRoot,
         [string] $PlainAdmin,
-        [string] $SettingsJsonContent
+        [string] $SettingsJsonContent,
+        $Ini,
+        $Nic
     )
 
     $setting = [ordered]@{}
-    if ($Dns) { $setting['DNS'] = ($Dns -split ',' | ForEach-Object { $_.Trim() }) -join ',' }
-    if ($Gateway) { $setting['defaultGateway'] = $Gateway }
 
-    # Emitted only when false, which is how the vendor scripts treat it.
-    $setting['sshPasswordAccessEnabled'] = 'false'
+    foreach ($spec in $script:UagKeyOrder) {
+        # The command line owns these two, because they can be given without an INI.
+        $value = switch ($spec.Name) {
+            'DNS' {
+                if ($Dns) { ($Dns -split ',' | ForEach-Object { $_.Trim() }) -join ',' }
+                else { Get-IniValue $Ini 'General' 'DNS' }
+            }
+            'defaultGateway' {
+                if ($Gateway) { $Gateway } else { Get-IniValue $Ini 'General' 'defaultGateway' }
+            }
+            'sshPasswordAccessEnabled' {
+                # Absent from the INI means off. Leaving password SSH to a default that
+                # lives inside the appliance is not a choice worth making silently.
+                $fromIni = Get-IniValue $Ini 'General' 'sshPasswordAccessEnabled'
+                if ($fromIni) { $fromIni } else { 'false' }
+            }
+            default { Get-IniValue $Ini 'General' $spec.Name }
+        }
 
-    if ($PlainRoot) { $setting['rootPassword'] = $PlainRoot }
-    if ($PlainAdmin) { $setting['adminPassword'] = $PlainAdmin }
+        if (Test-KeyEmitted -Rule $spec.Rule -Value $value) { $setting[$spec.Name] = $value.Trim() }
 
-    if ($Ip) {
-        $setting['ipMode0'] = 'STATICV4'
-        $setting['ip0'] = $Ip
-        $setting['netmask0'] = $Netmask
+        if ($spec.Name -eq 'secureRandomSource') {
+            if ($PlainRoot) { $setting['rootPassword'] = $PlainRoot }
+            if ($PlainAdmin) { $setting['adminPassword'] = $PlainAdmin }
+        }
     }
-    else {
-        $setting['ipMode0'] = 'DHCPV4'
+
+    foreach ($nic in $Nic) {
+        if ($nic.Ip) {
+            $setting["ipMode$($nic.Index)"] = 'STATICV4'
+            $setting["ip$($nic.Index)"] = $nic.Ip
+            $setting["netmask$($nic.Index)"] = $nic.Netmask
+        }
+        else {
+            $setting["ipMode$($nic.Index)"] = 'DHCPV4'
+        }
     }
 
     if ($SettingsJsonContent) { $setting['settingsJSON'] = $SettingsJsonContent }
     return $setting
+}
+
+function Write-UnknownGeneralKey {
+    <#
+        Names the [General] keys that will not reach the appliance.
+
+        A misspelt key is indistinguishable from an unsupported one in a file this tool
+        merely reads, and both fail the same quiet way: the appliance boots without the
+        setting and nothing says why. 'osloginname' instead of 'osLoginUsername' costs an
+        afternoon when it is silent and a second when it is not.
+    #>
+    param($Ini)
+
+    if (-not $Ini) { return }
+    $general = Get-IniValue $Ini 'General' 'name'
+    if ($null -eq $general -and -not $Ini.Contains('General')) { return }
+
+    $known = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($spec in $script:UagKeyOrder) { $null = $known.Add($spec.Name) }
+    foreach ($handled in $script:UagHandledElsewhere) { $null = $known.Add($handled) }
+
+    $unknown = @($Ini['General'].Keys | Where-Object { -not $known.Contains($_) })
+    if ($unknown.Count -eq 0) { return }
+
+    Write-Check 'unknown keys' 'warn' "[General] has $($unknown.Count) key(s) this tool will not send: $($unknown -join ', ')." `
+        'Check the spelling against the Omnissa [General] reference. They are being ignored, not applied.'
 }
 
 # ===========================================================================
@@ -546,6 +688,146 @@ function Get-IniValue {
     $value = [string]$Ini[$Section][$Name]
     if ([string]::IsNullOrWhiteSpace($value)) { return $null }
     return $value
+}
+
+# vCPU and memory per deploymentOption suffix, taken from $size_map in
+# uagdeployntnx.ps1 (release 26.09.1) - the vendor's own code for a platform with no
+# OVF to carry the sizing, which is exactly our situation.
+#
+# Note: Omnissa's published [General] reference says the -large options deploy
+# "4 vCPU 8 GB RAM". Their deployment script allocates 17179869184 bytes, which is 16 GB.
+# The code wins here, because the code is what runs.
+$script:UagSizeMap = @{
+    'standard' = @{ Cores = 2; MemoryMb = 4096 }
+    'large'    = @{ Cores = 4; MemoryMb = 16384 }
+    'xl'       = @{ Cores = 8; MemoryMb = 32768 }
+}
+
+function Get-UagSize {
+    <#
+        The size named by a deploymentOption suffix: onenic-large -> large, and anything
+        without a suffix is standard. '-L' is the vendor's own alias for '-large'.
+    #>
+    param([string] $DeploymentOption)
+
+    if ([string]::IsNullOrWhiteSpace($DeploymentOption)) { return 'standard' }
+    $parts = $DeploymentOption.Trim().ToLowerInvariant() -split '-'
+    if ($parts.Count -lt 2 -or -not $parts[1]) { return 'standard' }
+    $suffix = $parts[1]
+    if ($suffix -eq 'l') { $suffix = 'large' }
+    if (-not $script:UagSizeMap.ContainsKey($suffix)) {
+        throw "[General] deploymentOption='$DeploymentOption' has a size suffix this tool does not know: '$suffix'. Use -large or -XL."
+    }
+    return $suffix
+}
+
+function Resolve-UagNic {
+    <#
+        .SYNOPSIS
+            One entry per interface, eth0 first, from the command line or the INI.
+        .DESCRIPTION
+            UAG deploys with one, two or three NICs. eth0 is the one the gateway lives on
+            by convention; the others carry management and backend traffic and have no
+            gateway of their own, which is why -Gateway stays a single value.
+
+            Interface count comes from how many addresses were given. When the INI also
+            states a deploymentOption, the two must agree: a threenic appliance with one
+            address boots and then waits for interfaces that will never arrive, and that
+            is a dull afternoon to spend.
+    #>
+    param(
+        $Ini,
+        [string[]] $IpArg,
+        [string[]] $NetmaskArg,
+        [string[]] $BridgeArg,
+        [int[]] $VlanArg,
+        [bool] $BridgeGiven,
+        [bool] $VlanGiven
+    )
+
+    $ips = @()
+    $masks = @()
+    if ($IpArg) {
+        $ips = @($IpArg)
+        $masks = @($NetmaskArg)
+    }
+    else {
+        for ($i = 0; $i -lt 3; $i++) {
+            $address = Get-IniValue $Ini 'General' "ip$i"
+            if (-not $address) { break }
+            $ips += $address
+            # The vendor's own sample files use both spellings.
+            $mask = Get-IniValue $Ini 'General' "netmask$i"
+            if (-not $mask) { $mask = Get-IniValue $Ini 'General' "netMask$i" }
+            $masks += $mask
+        }
+    }
+
+    if ($ips.Count -gt 0 -and $masks.Count -ne $ips.Count) {
+        throw "Got $($ips.Count) address(es) but $($masks.Count) netmask(s). Each interface needs both."
+    }
+
+    $option = Get-IniValue $Ini 'General' 'deploymentOption'
+    if (-not $option) { $option = Get-IniValue $Ini 'General' 'deploymentoption' }
+    if ($option) {
+        $expected = switch -Regex ($option.Trim().ToLowerInvariant()) {
+            '^onenic'   { 1 }
+            '^twonic'   { 2 }
+            '^threenic' { 3 }
+            default     { $null }
+        }
+        $actual = [Math]::Max($ips.Count, 1)
+        if ($null -ne $expected -and $expected -ne $actual) {
+            throw "[General] deploymentOption=$option describes $expected interface(s), but $actual address set(s) were given. Fix one or the other; they are both read."
+        }
+    }
+
+    $count = [Math]::Max($ips.Count, 1)
+    $nics = @()
+    for ($i = 0; $i -lt $count; $i++) {
+        # A single -Bridge covers every interface, which is the common case when the
+        # interfaces differ only by VLAN. More than one must name them all.
+        $bridge = $null
+        if ($BridgeGiven) {
+            if ($BridgeArg.Count -eq 1) { $bridge = $BridgeArg[0] }
+            elseif ($i -lt $BridgeArg.Count) { $bridge = $BridgeArg[$i] }
+            else { throw "-Bridge has $($BridgeArg.Count) entries but there are $count interfaces." }
+        }
+        if (-not $bridge) { $bridge = Get-IniValue $Ini 'Proxmox' "bridge$i" }
+        if (-not $bridge -and $i -eq 0) { $bridge = Get-IniValue $Ini 'Proxmox' 'bridge' }
+        if (-not $bridge) {
+            if ($i -eq 0) { $bridge = 'vmbr0' }
+            else { throw "No bridge for interface $i. Give -Bridge one entry per interface, or set [Proxmox] bridge$i." }
+        }
+
+        # VLAN is per interface and never broadcast: tagging an interface you did not
+        # mean to tag severs it, and silence is the wrong default for that.
+        $vlan = $null
+        if ($VlanGiven -and $i -lt $VlanArg.Count -and $VlanArg[$i] -gt 0) { $vlan = [int]$VlanArg[$i] }
+        if ($null -eq $vlan) {
+            $fromIni = Get-IniValue $Ini 'Proxmox' "vlan$i"
+            if (-not $fromIni -and $i -eq 0) { $fromIni = Get-IniValue $Ini 'Proxmox' 'vlan' }
+            if ($fromIni) {
+                $parsed = 0
+                if (-not [int]::TryParse($fromIni, [ref] $parsed)) {
+                    throw "[Proxmox] vlan$i='$fromIni' is not a number. Give a VLAN id between 1 and 4094, or remove the line."
+                }
+                $vlan = $parsed
+            }
+        }
+        if ($null -ne $vlan -and ($vlan -lt 1 -or $vlan -gt 4094)) {
+            throw "VLAN $vlan for interface $i is outside 1-4094."
+        }
+
+        $nics += [pscustomobject]@{
+            Index   = $i
+            Ip      = if ($i -lt $ips.Count) { $ips[$i] } else { $null }
+            Netmask = if ($i -lt $masks.Count) { $masks[$i] } else { $null }
+            Bridge  = $bridge
+            Vlan    = $vlan
+        }
+    }
+    return $nics
 }
 
 function Resolve-VendorModule {
@@ -633,10 +915,12 @@ Write-Host '  Proxmox VE is not a platform Omnissa lists as supported for UAG. L
 $ini = $null
 $vendorModuleFile = $null
 
-# $PSBoundParameters only knows what came from the command line, and $Vlan is 0 rather
-# than absent when unset, so neither answers "should net0 be tagged?" once the INI can
-# supply it too. This flag does, and every later decision reads it.
-$script:UseVlan = $PSBoundParameters.ContainsKey('Vlan')
+# Resolved below into one entry per interface: Index, Ip, Netmask, Bridge, Vlan.
+# Everything downstream - preflight, qm create, the payload, the verification - walks
+# this list, so single-NIC and three-NIC differ only in its length.
+$script:Nic = @()
+$script:BridgeGiven = $PSBoundParameters.ContainsKey('Bridge')
+$script:VlanGiven = $PSBoundParameters.ContainsKey('Vlan')
 
 if ($IniFile) {
     if (-not (Test-Path -LiteralPath $IniFile)) { throw "-IniFile '$IniFile' was not found." }
@@ -644,8 +928,9 @@ if ($IniFile) {
     $ini = Import-VendorIni -Path $IniFile
     Write-Host "  Reading $([System.IO.Path]::GetFileName($IniFile)): $($ini.Count) section(s)." -ForegroundColor DarkGray
 
-    if (-not $Ip) { $Ip = Get-IniValue $ini 'General' 'ip0' }
-    if (-not $Netmask) { $Netmask = Get-IniValue $ini 'General' 'netmask0' }
+    # Addresses are NOT read here: Resolve-UagNic reads ip0..ip2 below, and filling $Ip
+    # from ip0 would make the INI indistinguishable from a command-line argument, so a
+    # twonic file would quietly deploy one interface.
     if (-not $Gateway) { $Gateway = Get-IniValue $ini 'General' 'defaultGateway' }
     if (-not $Dns) {
         # The vendor accepts either spelling and so does this.
@@ -653,30 +938,31 @@ if ($IniFile) {
         if (-not $Dns) { $Dns = Get-IniValue $ini 'General' 'dns' }
     }
 
-    # [Proxmox] is this project's own section, for node-level choices the Omnissa module
-    # neither reads nor objects to (checked against uagdeploy 26.09.1). A command-line
-    # argument still wins, so recording the usual case here costs no flexibility.
-    #
-    # -Bridge has a default, so "was it given?" cannot be asked of its value.
-    if (-not $PSBoundParameters.ContainsKey('Bridge')) {
-        $iniBridge = Get-IniValue $ini 'Proxmox' 'bridge'
-        if ($iniBridge) { $Bridge = $iniBridge }
-    }
+}
 
-    if (-not $script:UseVlan) {
-        $iniVlan = Get-IniValue $ini 'Proxmox' 'vlan'
-        if ($iniVlan) {
-            $parsedVlan = 0
-            if (-not [int]::TryParse($iniVlan, [ref] $parsedVlan)) {
-                throw "[Proxmox] vlan='$iniVlan' is not a number. Give a VLAN id between 1 and 4094, or remove the line."
-            }
-            if ($parsedVlan -lt 1 -or $parsedVlan -gt 4094) {
-                throw "[Proxmox] vlan=$parsedVlan is outside 1-4094."
-            }
-            $Vlan = $parsedVlan
-            $script:UseVlan = $true
-        }
-    }
+# ===========================================================================
+# The interfaces
+# ===========================================================================
+$script:Nic = @(Resolve-UagNic -Ini $ini -IpArg $Ip -NetmaskArg $Netmask ``
+    -BridgeArg $Bridge -VlanArg $Vlan ``
+    -BridgeGiven $script:BridgeGiven -VlanGiven $script:VlanGiven)
+
+# ---- how big ----
+$deploymentOption = Get-IniValue $ini 'General' 'deploymentOption'
+if (-not $deploymentOption) { $deploymentOption = Get-IniValue $ini 'General' 'deploymentoption' }
+$uagSize = Get-UagSize -DeploymentOption $deploymentOption
+$sized = $script:UagSizeMap[$uagSize]
+
+if (-not $PSBoundParameters.ContainsKey('Cores')) { $Cores = $sized.Cores }
+if (-not $PSBoundParameters.ContainsKey('Memory')) { $Memory = $sized.MemoryMb }
+
+$sizeNote = if ($deploymentOption) { "deploymentOption=$deploymentOption" } else { 'no deploymentOption; assuming standard' }
+Write-Host "  Sizing: $uagSize - $Cores vCPU, $Memory MB ($sizeNote)." -ForegroundColor DarkGray
+if ($PSBoundParameters.ContainsKey('Cores') -and $Cores -lt $sized.Cores) {
+    Write-Warning "-Cores $Cores is below the $($sized.Cores) that '$deploymentOption' expects. UAG sizes its own workers from the appliance it was told it is."
+}
+if ($PSBoundParameters.ContainsKey('Memory') -and $Memory -lt $sized.MemoryMb) {
+    Write-Warning "-Memory $Memory MB is below the $($sized.MemoryMb) MB that '$deploymentOption' expects."
 }
 
 if ($VendorBundle) {
@@ -704,8 +990,11 @@ if ($Image) {
         throw "'$Image' is not a .qcow2. For Proxmox take the QCOW2 Omnissa publishes for Nutanix and OpenShift: it is the same disk."
     }
 }
-if ($Ip -and -not $Netmask) { throw '-Ip needs -Netmask.' }
+if ($Ip -and -not $Netmask) { throw '-Ip needs -Netmask, one per address.' }
 if ($Netmask -and -not $Ip) { throw '-Netmask without -Ip does nothing. Omit both for DHCP.' }
+if ($Ip -and $Netmask -and $Ip.Count -ne $Netmask.Count) {
+    throw "-Ip has $($Ip.Count) entries and -Netmask has $($Netmask.Count). Each interface needs both."
+}
 if ($Ip -and -not $Gateway) {
     Write-Warning 'A static address with no -Gateway leaves the appliance unable to reach anything off its own subnet.'
 }
@@ -799,11 +1088,13 @@ else {
 
 # ---- bridge ----
 $bridges = @((Invoke-Node -Argument @('sh', '-c', "ls /sys/class/net | grep -E '^vmbr'")).StdOut -split "`r?`n" | Where-Object { $_ })
-if ($Bridge -in $bridges) {
-    Write-Check 'bridge' 'ok' "'$Bridge' exists."
+$wantedBridges = @($script:Nic | ForEach-Object { $_.Bridge } | Select-Object -Unique)
+$missingBridges = @($wantedBridges | Where-Object { $_ -notin $bridges })
+if ($missingBridges.Count -eq 0) {
+    Write-Check 'bridge' 'ok' "$($wantedBridges -join ', ') exist$(if ($wantedBridges.Count -eq 1) { 's' })."
 }
 else {
-    Write-Check 'bridge' 'fail' "'$Bridge' is not a bridge on $nodeName." "Bridges found: $($bridges -join ', ')"
+    Write-Check 'bridge' 'fail' "$($missingBridges -join ', ') not a bridge on $nodeName." "Bridges found: $($bridges -join ', ')"
 }
 
 # ---- the image ----
@@ -981,7 +1272,8 @@ or pass -SettingsJson <file> if you built the JSON elsewhere.
 '@
     }
 
-    $setting = New-UagSetting -PlainRoot $plainRoot -PlainAdmin $plainAdmin -SettingsJsonContent $settingsJsonContent
+    $setting = New-UagSetting -PlainRoot $plainRoot -PlainAdmin $plainAdmin -SettingsJsonContent $settingsJsonContent -Ini $ini -Nic $script:Nic
+    Write-UnknownGeneralKey -Ini $ini
     $document = New-CloudConfig -Setting $setting
 
     # Hidden by NAME, which over-matches: sshPasswordAccessEnabled holds 'false', not a
@@ -1049,13 +1341,17 @@ $create.AddRange([string[]]@('--agent', '1'))
 $create.AddRange([string[]]@('--serial0', 'socket'))
 if (-not $NoSmbios) { $create.AddRange([string[]]@('--smbios1', $script:Smbios)) }
 
-$netSpec = "virtio,bridge=$Bridge"
-if ($script:UseVlan) { $netSpec += ",tag=$Vlan" }
-$create.AddRange([string[]]@('--net0', $netSpec))
+$netSummary = [System.Collections.Generic.List[string]]::new()
+foreach ($nic in $script:Nic) {
+    $netSpec = "virtio,bridge=$($nic.Bridge)"
+    if ($null -ne $nic.Vlan) { $netSpec += ",tag=$($nic.Vlan)" }
+    $create.AddRange([string[]]@("--net$($nic.Index)", $netSpec))
+    $netSummary.Add("net$($nic.Index) $netSpec")
+}
 
 $null = Invoke-Node -Argument $create.ToArray()
 $script:Created.Add("VM $Vmid")
-Write-Check 'qm create' 'ok' "VM $Vmid '$Name': ${Cores}x$Sockets vCPU, $Memory MB, net0 $netSpec"
+Write-Check 'qm create' 'ok' "VM $Vmid '$Name': ${Cores}x$Sockets vCPU, $Memory MB, $($netSummary -join '; ')"
 
 $null = Invoke-Node -Argument @('qm', 'set', [string]$Vmid, '--scsi0', "${DiskStorage}:0,import-from=$stagedPath") -TimeoutSeconds 3600
 Write-Check 'import disk' 'ok' "scsi0 on $DiskStorage from $stagedPath"
@@ -1104,16 +1400,24 @@ else { $problems.Add('no cloud-init drive on ide2') }
 if ($config -match '(?m)^cicustom:.*user=') { Write-Check 'cicustom' 'ok' 'User snippet referenced.' }
 else { $problems.Add('no cicustom user snippet') }
 
-$net0 = ($config -split "`r?`n" | Where-Object { $_ -match '^net0:' }) | Select-Object -First 1
-if (-not $net0) {
-    $problems.Add('no net0')
-}
-elseif ($script:UseVlan) {
-    if ($net0 -match "tag=$Vlan(\b|,|$)") { Write-Check 'vlan' 'ok' "net0 carries tag=$Vlan." }
-    else { $problems.Add("net0 should carry tag=$Vlan but reads: $net0") }
-}
-else {
-    Write-Check 'vlan' 'ok' 'net0 untagged, as asked.'
+foreach ($nic in $script:Nic) {
+    $label = "net$($nic.Index)"
+    $line = ($config -split "`r?`n" | Where-Object { $_ -match "^${label}:" }) | Select-Object -First 1
+    if (-not $line) {
+        $problems.Add("no $label")
+        continue
+    }
+    if ($line -notmatch "bridge=$([regex]::Escape($nic.Bridge))(|,|$)") {
+        $problems.Add("$label should be on bridge $($nic.Bridge) but reads: $line")
+        continue
+    }
+    if ($null -ne $nic.Vlan) {
+        if ($line -match "tag=$($nic.Vlan)(|,|$)") { Write-Check $label 'ok' "$($nic.Bridge), tag=$($nic.Vlan)." }
+        else { $problems.Add("$label should carry tag=$($nic.Vlan) but reads: $line") }
+    }
+    else {
+        Write-Check $label 'ok' "$($nic.Bridge), untagged, as asked."
+    }
 }
 
 if ($problems.Count -gt 0) {
@@ -1145,10 +1449,13 @@ Write-Step 'Start'
 $null = Invoke-Node -Argument @('qm', 'start', [string]$Vmid)
 Write-Check 'qm start' 'ok' "VM $Vmid started."
 
+# eth0 is the interface the Admin UI answers on, so it is the one worth reporting.
+$primaryIp = if ($script:Nic -and $script:Nic[0].Ip) { $script:Nic[0].Ip } else { $null }
+
 if (-not $Wait) {
     Write-Host ''
     Write-Host "  First boot takes several minutes while UAG provisions from the seed." -ForegroundColor DarkGray
-    if ($Ip) { Write-Host "  Admin UI will be at https://${Ip}:9443/admin/" -ForegroundColor White }
+    if ($primaryIp) { Write-Host "  Admin UI will be at https://${primaryIp}:9443/admin/" -ForegroundColor White }
     Write-Host ''
     exit 0
 }
@@ -1165,11 +1472,11 @@ while ((Get-Date) -lt $deadline) {
         continue
     }
 
-    if (-not $Ip) { continue }
+    if (-not $primaryIp) { continue }
 
     # Probed from the node, not from here: the appliance is usually on a lab network the
     # workstation cannot reach.
-    $probe = Invoke-Node -Argument @('sh', '-c', "echo > /dev/tcp/$Ip/9443") -AllowFailure -TimeoutSeconds 20
+    $probe = Invoke-Node -Argument @('sh', '-c', "echo > /dev/tcp/$primaryIp/9443") -AllowFailure -TimeoutSeconds 20
     if ($probe.ExitCode -eq 0) { $ready = $true; break }
 
     Write-Host '   not answering on 9443 yet ...' -ForegroundColor DarkGray
@@ -1178,11 +1485,11 @@ while ((Get-Date) -lt $deadline) {
 Write-Host ''
 if ($ready) {
     Write-Host "  The appliance is answering on 9443." -ForegroundColor Green
-    Write-Host "  Admin UI: https://${Ip}:9443/admin/" -ForegroundColor White
+    Write-Host "  Admin UI: https://${primaryIp}:9443/admin/" -ForegroundColor White
     Write-Host '  A reachable Admin UI is not a working gateway: no edge service is configured by this tool.' -ForegroundColor DarkYellow
 }
-elseif ($Ip) {
-    Write-Host "  The appliance did not answer on ${Ip}:9443 within $WaitSeconds s." -ForegroundColor Yellow
+elseif ($primaryIp) {
+    Write-Host "  The appliance did not answer on ${primaryIp}:9443 within $WaitSeconds s." -ForegroundColor Yellow
     Write-Host '  That is not necessarily a failure - first boot can take longer. To look:' -ForegroundColor DarkGray
     Write-Host "    ssh $SshTarget qm terminal $Vmid        # serial console" -ForegroundColor White
     Write-Host "    ssh $SshTarget qm status $Vmid" -ForegroundColor White
