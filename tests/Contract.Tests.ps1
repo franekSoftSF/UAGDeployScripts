@@ -208,19 +208,61 @@ Describe 'PowerShell 7 requirement' {
         $missing -join '; ' | Should -BeNullOrEmpty
     }
 
-    It 'puts #Requires at the very top, where PowerShell acts on it before anything runs' {
-        # Buried below code it still works, but a reader cannot see the constraint, and a
-        # parse error above it would fire first.
+    It 'declares #Requires before any executable statement' {
+        # It used to demand line 1, on the reasoning that PowerShell 'acts on it before
+        # anything runs'. That reasoning is wrong: PowerShell parses the whole file
+        # first, so a #Requires on line 150 still refuses to run the script. Measured,
+        # not assumed - a script with '#Requires -Version 99' six lines down does not
+        # execute its first statement.
+        #
+        # The position does matter, in the other direction. A #Requires BEFORE a script's
+        # comment-based help stops Get-Help finding the help at all, so
+        # 'Get-Help .\Start-Uag.ps1 -Full' prints the bare syntax. Demanding line 1
+        # therefore bought nothing and cost the help.
+        #
+        # What is still worth asserting: it comes before code, so a reader meets the
+        # constraint before the logic, and only comments or help precede it.
         $late = @()
         foreach ($path in $script:EntryPoints) {
             $name = Split-Path -Leaf $path
             if ($name -eq $script:FiveOneException) { continue }
 
+            $parsed = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
             $lines = @(Get-Content -LiteralPath $path)
             $index = [array]::FindIndex($lines, [Predicate[string]] { $args[0] -match '^#Requires -Version' })
-            if ($index -lt 0 -or $index -gt 2) { $late += "${name}: line $($index + 1)" }
+
+            if ($index -lt 0) { $late += "${name}: no #Requires -Version"; continue }
+
+            # The first real statement: param() counts, so a #Requires after it is late.
+            $firstStatement = $parsed.EndBlock.Statements | Select-Object -First 1
+            $firstLine = if ($parsed.ParamBlock) { $parsed.ParamBlock.Extent.StartLineNumber }
+            elseif ($firstStatement) { $firstStatement.Extent.StartLineNumber }
+            else { [int]::MaxValue }
+
+            if (($index + 1) -gt $firstLine) { $late += "${name}: line $($index + 1), after code at line $firstLine" }
         }
         $late -join '; ' | Should -BeNullOrEmpty
+    }
+
+    It 'lets Get-Help find a script''s own help' {
+        # The thing the old rule broke. Comment-based help is only worth writing if the
+        # command that shows it can find it.
+        $missing = @()
+        foreach ($path in $script:EntryPoints) {
+            $name = Split-Path -Leaf $path
+            if ($name -eq $script:FiveOneException) { continue }
+
+            $text = Get-Content -LiteralPath $path -Raw
+            if ($text -notmatch '(?m)^\.SYNOPSIS') { continue }   # no help to find
+
+            $help = Get-Help -Name $path -ErrorAction SilentlyContinue
+            # With no comment-based help, Get-Help synthesises a synopsis that is just
+            # the syntax line, which always starts with the file name.
+            if (-not $help -or $help.Synopsis.TrimStart().StartsWith($name)) {
+                $missing += $name
+            }
+        }
+        $missing -join '; ' | Should -BeNullOrEmpty -Because 'a #Requires above the help block hides it from Get-Help'
     }
 
     It 'keeps the Hyper-V KVP helper on Windows PowerShell, which is the one exception' {

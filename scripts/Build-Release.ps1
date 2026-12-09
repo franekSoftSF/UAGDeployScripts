@@ -1,5 +1,3 @@
-#Requires -Version 7.2
-#Requires -PSEdition Core
 <#
 .SYNOPSIS
     Builds the downloadable release package.
@@ -34,6 +32,13 @@
 .EXAMPLE
     .\scripts\Build-Release.ps1 -SkipTests -Force
 #>
+
+# After the help block, not before it: a #Requires ahead of comment-based help stops
+# Get-Help finding it at all. It is still enforced here - PowerShell parses the whole
+# file before running any of it.
+#Requires -Version 7.2
+#Requires -PSEdition Core
+
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string] $Version,

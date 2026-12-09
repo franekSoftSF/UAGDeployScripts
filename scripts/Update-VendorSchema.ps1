@@ -1,5 +1,3 @@
-#Requires -Version 7.2
-#Requires -PSEdition Core
 <#
 .SYNOPSIS
     Regenerates src/UagOrchestrator/Private/VendorSchema.ps1 from an Omnissa bundle.
@@ -33,6 +31,13 @@
 .LINK
     src/UagOrchestrator/Private/VendorSchema.ps1
 #>
+
+# After the help block, not before it: a #Requires ahead of comment-based help stops
+# Get-Help finding it at all. It is still enforced here - PowerShell parses the whole
+# file before running any of it.
+#Requires -Version 7.2
+#Requires -PSEdition Core
+
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string] $BundlePath = $env:UAG_VENDOR_BUNDLE,

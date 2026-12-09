@@ -1,5 +1,3 @@
-#Requires -Version 7.2
-#Requires -PSEdition Core
 <#
 .SYNOPSIS
     Child-process helper that calls the Omnissa uagdeploy.psm1 module to build settingsJSON.
@@ -42,6 +40,13 @@
 .EXAMPLE
     pwsh -NoProfile -File New-VendorSettingsJson.ps1 -VendorModule C:\uagdeploy\uagdeploy.psm1 -IniFile C:\lab\uag.ini -OutFile C:\priv\settings.json
 #>
+
+# After the help block, not before it: a #Requires ahead of comment-based help stops
+# Get-Help finding it at all. It is still enforced here - PowerShell parses the whole
+# file before running any of it.
+#Requires -Version 7.2
+#Requires -PSEdition Core
+
 # PSScriptAnalyzer: this script takes no password as a parameter value, by design. The
 # only secret it reads comes from a file in a restricted directory, which is why there is
 # no SecureString here: the value has to be handed to the vendor module as plain text.

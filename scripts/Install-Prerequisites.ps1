@@ -1,5 +1,3 @@
-#Requires -Version 7.2
-#Requires -PSEdition Core
 <#
 .SYNOPSIS
     Reports what is missing to run this tool, and installs the optional PowerShell modules.
@@ -22,6 +20,13 @@
 .EXAMPLE
     .\scripts\Install-Prerequisites.ps1 -Install
 #>
+
+# After the help block, not before it: a #Requires ahead of comment-based help stops
+# Get-Help finding it at all. It is still enforced here - PowerShell parses the whole
+# file before running any of it.
+#Requires -Version 7.2
+#Requires -PSEdition Core
+
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [switch] $Install,

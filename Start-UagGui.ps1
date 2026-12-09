@@ -1,5 +1,3 @@
-#Requires -Version 7.2
-#Requires -PSEdition Core
 <#
 .SYNOPSIS
     Opens the UAG Orchestrator desktop interface.
@@ -52,6 +50,13 @@
 .LINK
     docs/dependencies.md
 #>
+
+# After the help block, not before it: a #Requires ahead of comment-based help stops
+# Get-Help finding it at all. It is still enforced here - PowerShell parses the whole
+# file before running any of it.
+#Requires -Version 7.2
+#Requires -PSEdition Core
+
 [CmdletBinding()]
 param(
     [ValidateSet('Light', 'Dark')]
