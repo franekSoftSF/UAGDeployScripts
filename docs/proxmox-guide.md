@@ -1,5 +1,10 @@
 # Deploying UAG on Proxmox VE
 
+> This guide uses the **`UagOrchestrator` module**, which reproduces the procedure below
+> but has not been run against a real node. For the two standalone scripts that have, see
+> **[proxmox-standalone.md](proxmox-standalone.md)**. Part 1 here is worth reading either
+> way: it is why the SMBIOS setting is the whole story.
+
 > **Experimental. Lab only.** Proxmox VE is not a platform Omnissa lists as supported for
 > Unified Access Gateway. Everything below is independent community work. Do not point it
 > at an Internet-facing or production gateway, and check your vendor licensing and

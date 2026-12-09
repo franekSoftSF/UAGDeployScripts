@@ -1,5 +1,10 @@
 # Quickstart
 
+> This page deploys with the **`UagOrchestrator` module**, which has not been run against
+> a real node. The path that has is the pair of standalone scripts in `scripts/proxmox/`
+> - see **[proxmox-standalone.md](proxmox-standalone.md)**. Start there if you want a
+> working appliance; come back here for batches, state tracking and the other platforms.
+
 Ten minutes from clone to a deployed appliance, on Proxmox VE. For the reasoning behind
 each step see [proxmox-guide.md](proxmox-guide.md).
 
@@ -111,11 +116,16 @@ You are prompted for the appliance root password and the Admin UI password. If a
 bundle is configured, the Omnissa module may prompt for edge-service secrets. After that
 it is unattended.
 
-Without a vendor bundle:
+**There is no "without a vendor bundle" on Proxmox.** The OpenShift path UAG takes there
+treats `settingsJSON` as mandatory, and only the Omnissa module can build it. Deploy
+without it and `uag_sysconfig` spins on `openshiftenv -k settingsJSON` at 100% CPU and
+never finishes first boot: no static address, no password, no `uag_supervisord`. The
+appliance answers on DHCP and looks half-configured, but it is stuck, and the seed is
+read once so the key cannot be supplied afterwards.
 
-```powershell
-Invoke-UagDeployment -Path .\my-uag.ini -WithoutSettingsJson -Start -Wait
-```
+`-WithoutSettingsJson` exists to inspect what a seed would contain. It does not produce a
+working appliance. This was measured on a real appliance; earlier versions of this
+document said otherwise and were wrong.
 
 ## 10. Verify
 
@@ -209,7 +219,7 @@ Everything there is redacted. Nothing there is a secret.
 | `Host key verification failed` | the node's key is not recorded | `Register-UagHostKey -HostName <node>` |
 | `storage:snippets ... does not allow 'snippets'` | content type missing | run the `pvesm set` command preflight prints |
 | `Permission denied (publickey)` | your key is not on the node | install it, or pass `sshIdentityFile` |
-| `No Omnissa vendor module was found` | no bundle configured | set `[Orchestrator] vendorBundle`, or use `-WithoutSettingsJson` |
+| `No Omnissa vendor module was found` | no bundle configured | set `[Orchestrator] vendorBundle`. On Proxmox there is no alternative: the appliance will not boot without `settingsJSON` |
 | `VMID 901 is already in use` | collision | choose another, or `vmidAuto=true` |
 | `declares 'NewAppliance' as Untested` | unverified provider path | `-AcceptUntested`, in a lab |
 | appliance boots but is unconfigured | SMBIOS wrong, or the disk had booted before | check `qm config`, redeploy from a fresh QCOW2 |
