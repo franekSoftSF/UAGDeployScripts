@@ -257,12 +257,33 @@ try {
         $fileCount = @(Get-ChildItem -LiteralPath $packageRoot -Recurse -File).Count
 
         $sumsPath = Join-Path $OutputDirectory 'SHA256SUMS.txt'
-        $existing = if (Test-Path -LiteralPath $sumsPath) {
-            @(Get-Content -LiteralPath $sumsPath | Where-Object { $_ -notmatch [regex]::Escape((Split-Path -Leaf $zipPath)) })
+        $zipName = Split-Path -Leaf $zipPath
+
+        # Recover the existing entries by pattern, not by line.
+        #
+        # This file was broken from 0.3.1 to 1.0.0 and nobody noticed, because nobody
+        # verified a download with it. Some early build ran two entries together on one
+        # line; from then on Get-Content read that whole line back as a SINGLE entry and
+        # the next build appended to it, so the file grew by one entry each release and
+        # never gained a line break. 726 bytes, eight sums, one newline - and useless to
+        # sha256sum -c, which is the only thing it exists for.
+        #
+        # Matching '<64 hex> <name>.zip' repairs the run-together entries and cannot be
+        # broken again by whatever the file happens to contain.
+        $entries = [ordered]@{}
+        if (Test-Path -LiteralPath $sumsPath) {
+            $raw = Get-Content -LiteralPath $sumsPath -Raw
+            foreach ($match in [regex]::Matches($raw, '(?<hash>[0-9A-Fa-f]{64})\s+(?<name>\S+?\.zip)')) {
+                $entries[$match.Groups['name'].Value] = $match.Groups['hash'].Value.ToUpperInvariant()
+            }
         }
-        else { @() }
-        [System.IO.File]::WriteAllLines($sumsPath,
-            ($existing + "$hash  $(Split-Path -Leaf $zipPath)"),
+        $entries[$zipName] = $hash
+
+        # LF, not the platform newline. This file exists to be fed to sha256sum -c, which
+        # takes a trailing CR as part of the filename and then cannot find the file.
+        $sumLines = @($entries.Keys | ForEach-Object { "$($entries[$_])  $_" })
+        [System.IO.File]::WriteAllText($sumsPath,
+            (($sumLines -join "`n") + "`n"),
             [System.Text.UTF8Encoding]::new($false))
 
         Write-Host ''
