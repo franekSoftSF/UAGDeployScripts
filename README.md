@@ -356,7 +356,7 @@ flowchart TD
     A[INI file] --> B[Import-UagIni<br/>vendor-compatible parse]
     B --> C{settingsJSON?}
     C -->|vendor bundle available| D[New-UagSettingsJson<br/>child process, Omnissa module]
-    C -->|-WithoutSettingsJson| E[network + passwords only]
+    C -->|-WithoutSettingsJson| E[seed without settingsJSON<br/>hangs first boot on Proxmox]
     D --> F[New-UagUserData<br/>#cloud-config seed]
     E --> F
     F --> G[ssh: pveversion, pvesm status,<br/>storage.cfg, ip -br link, pvesh]
@@ -604,10 +604,11 @@ say so rather than quietly passing.
 - **IPv6 is not available over a cloud-init seed.** No Omnissa cloud-init script sends
   IPv6 addresses, so Proxmox, Nutanix and OpenShift get IPv4 only. vSphere handles all
   address modes through OVF properties.
-- **Edge services, certificates and authentication methods need the Omnissa bundle**,
-  because only its module can build `settingsJSON`. Without it, `-WithoutSettingsJson`
-  gives you a booting appliance with networking and passwords, which you then configure
-  in the Admin UI.
+- **The Omnissa bundle is required on Proxmox.** Only its module can build `settingsJSON`,
+  and the OpenShift path this project forces treats that key as mandatory: without it
+  `uag_sysconfig` busy-waits for it and first boot never completes. Measured on UAG 26.09.1
+  with Proxmox VE 9.2.2. Whether native Hyper-V, which takes a different path, tolerates its
+  absence is `Untested`.
 - **Multi-NIC on Proxmox and everything on native Hyper-V are `Untested`.**
 - **No upgrade path.** Deploy a new appliance; do not reuse an initialised disk.
 - **A healthy Admin UI is not a healthy gateway.** The health checks prove the VM runs

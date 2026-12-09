@@ -215,7 +215,7 @@ vendorBundle=C:\uagdeploy
 ```powershell
 $env:UAG_VENDOR_BUNDLE = 'C:\uagdeploy'
 Invoke-UagDeployment -Path .\x.ini -VendorModule C:\uagdeploy\uagdeploy.psm1
-Invoke-UagDeployment -Path .\x.ini -WithoutSettingsJson     # network + passwords only
+Invoke-UagDeployment -Path .\x.ini -WithoutSettingsJson     # seed only; hangs first boot on Proxmox
 ```
 
 ### `'<script>.ps1' was not found in '<bundle>'`

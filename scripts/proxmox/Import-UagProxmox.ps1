@@ -31,12 +31,21 @@
     first boot of a never-booted disk, which is why this tool creates the VM stopped,
     verifies the configuration, and only then starts it.
 
-    WHAT IT DOES NOT DO
-    -------------------
-    It builds networking and passwords, not settingsJSON. Edge services, certificates
-    and authentication methods need the Omnissa module, which this file deliberately
-    does not require - configure them in the Admin UI after first boot, or pass a
-    settingsJSON you built elsewhere with -SettingsJson.
+    SETTINGSJSON IS NOT OPTIONAL
+    ----------------------------
+    Forcing the OpenShift path is what makes the appliance read the seed at all, and that
+    path requires a settingsJSON key. Without it uag_sysconfig spins on
+
+        openshiftenv -k settingsJSON
+
+    at 100% CPU and never finishes first boot: no static address, no root password, no
+    uag_supervisord. The appliance answers on DHCP and looks half-configured; it is stuck.
+
+    So give -IniFile together with -VendorBundle, or supply -SettingsJson yourself. This
+    tool will refuse to build a seed without one. -WithoutSettingsJson overrides the
+    refusal and is only useful for inspecting what the seed would contain.
+
+    Measured on UAG 26.09.1 against Proxmox VE 9.2.2.
 
     EXPERIMENTAL. LAB ONLY. Proxmox VE is not a platform Omnissa lists as supported for
     Unified Access Gateway. No vendor image or script is redistributed by this file.
@@ -183,6 +192,7 @@ param(
     [string] $IniFile,
     [string] $VendorBundle,
     [string] $SettingsJson,
+    [switch] $WithoutSettingsJson,
 
     # Hidden: this file re-invokes itself in a child process to call the Omnissa module,
     # which calls Exit and prompts for secrets. Keeping that in the same file is what
@@ -909,9 +919,35 @@ try {
         $settingsJsonContent = New-SettingsJson -VendorModuleFile $vendorModuleFile -IniFilePath $IniFile
         Write-Check 'settingsJSON' 'ok' "built by the Omnissa module, $($settingsJsonContent.Length) characters."
     }
+    elseif ($WithoutSettingsJson) {
+        Write-Check 'settingsJSON' 'warn' 'omitted, because -WithoutSettingsJson was given.' `
+            'The appliance will hang in uag_sysconfig instead of finishing its first boot. See the help.'
+    }
     else {
-        Write-Check 'settingsJSON' 'skip' 'not built: no -VendorBundle.' `
-            'The appliance comes up with networking and passwords; configure edge services in the Admin UI.'
+        # Measured on a real appliance (UAG 26.09.1, Proxmox VE 9.2.2), not inferred: without
+        # this key uag_sysconfig spins on `openshiftenv -k settingsJSON` at 100% CPU, logging
+        # "Unable to find a key named 'settingsJSON'" forever. It never applies the networking
+        # or the passwords that ARE in the payload and never enables uag_supervisord, so the
+        # appliance comes up on DHCP, named localhost, with no root password. It looks like a
+        # half-configured machine; it is a stuck one.
+        #
+        # This script used to call that case 'skip' and tell the operator the appliance would
+        # come up with networking and passwords. That was wrong, and cost an evening to find.
+        throw @'
+settingsJSON is missing, and the appliance will not boot without it.
+
+Forcing the OpenShift path - which is what the SMBIOS setting does, and the whole reason
+this works on Proxmox - makes settingsJSON mandatory. uag_sysconfig waits for that key and
+never gives up, so the appliance hangs on first boot with no address and no root password.
+
+Give both of these:
+  -IniFile <file>        the sections the Omnissa module reads
+  -VendorBundle <dir>    the folder you extracted the Omnissa zip into
+
+or pass -SettingsJson <file> if you built the JSON elsewhere.
+
+-WithoutSettingsJson overrides this, and is only useful for testing what the seed looks like.
+'@
     }
 
     $setting = New-UagSetting -PlainRoot $plainRoot -PlainAdmin $plainAdmin -SettingsJsonContent $settingsJsonContent
@@ -975,6 +1011,11 @@ $create.AddRange([string[]]@('qm', 'create', [string]$Vmid, '--name', $Name))
 $create.AddRange([string[]]@('--cores', [string]$Cores, '--sockets', [string]$Sockets, '--memory', [string]$Memory))
 $create.AddRange([string[]]@('--cpu', 'host', '--bios', 'seabios', '--scsihw', 'virtio-scsi-single', '--ostype', 'l26'))
 $create.AddRange([string[]]@('--agent', '1'))
+
+# UAG's startup script echoes progress to a serial console. With no serial device the node's
+# journal fills with '/bin/echo: write error: Input/output error' and `qm terminal` has nothing
+# to attach to - which is exactly when you most want to watch a first boot.
+$create.AddRange([string[]]@('--serial0', 'socket'))
 if (-not $NoSmbios) { $create.AddRange([string[]]@('--smbios1', $script:Smbios)) }
 
 $netSpec = "virtio,bridge=$Bridge"

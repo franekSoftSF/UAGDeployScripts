@@ -122,7 +122,8 @@ $env:UAG_VENDOR_BUNDLE = 'C:\uagdeploy'
 
 | Platform | Needed for | Can you skip it? |
 | --- | --- | --- |
-| Proxmox, native Hyper-V | building `settingsJSON` only | **Yes** — `-WithoutSettingsJson` |
+| Proxmox | building `settingsJSON` | **No** — the forced OpenShift path requires the key; without it first boot hangs (measured, UAG 26.09.1) |
+| native Hyper-V | building `settingsJSON` only | `Untested` — a different UAG path, not measured either way |
 | vSphere, Nutanix, OpenShift, delegated Hyper-V | the deployment itself | **No** |
 
 Skipping it on a native provider gives you a booting appliance with networking,

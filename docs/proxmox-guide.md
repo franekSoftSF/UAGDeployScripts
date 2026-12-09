@@ -179,10 +179,17 @@ provider=Proxmox
 vendorBundle=C:\uagdeploy
 ```
 
-`vendorBundle` is optional. Without it, deploy with `-WithoutSettingsJson` and you get a
-booting appliance with networking, passwords and system settings — but **no edge services,
-no TLS certificates and no authentication methods**, which you then configure in the
-Admin UI.
+`vendorBundle` is **not** optional on Proxmox. Measured on UAG 26.09.1 against Proxmox VE
+9.2.2: with no `settingsJSON` key in the seed, `uag_sysconfig` spins on
+`openshiftenv -k settingsJSON` at 100% CPU and never finishes first boot. It never applies
+the networking or passwords that *are* in the seed, and never enables `uag_supervisord`, so
+the appliance answers on DHCP, calls itself `localhost`, and has no root password. It looks
+half-configured; it is stuck.
+
+The cause is the SMBIOS setting itself. Forcing the OpenShift path is what makes UAG read a
+NoCloud seed on Proxmox at all, and that path treats `settingsJSON` as required.
+
+So on Proxmox, supply the bundle. `-WithoutSettingsJson` remains only for inspecting a seed.
 
 ---
 
