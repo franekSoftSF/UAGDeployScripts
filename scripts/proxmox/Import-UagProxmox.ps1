@@ -771,6 +771,22 @@ if ($Image) {
     $stagedPath = "$StagingDir/$([System.IO.Path]::GetFileName($Image))"
     $localSize = (Get-Item -LiteralPath $Image).Length
     Write-Check 'image (local)' 'ok' "$([System.IO.Path]::GetFileName($Image)), $([math]::Round($localSize / 1GB, 2)) GB"
+
+    # The extension is a claim; the first four bytes are evidence. A renamed .ova or a
+    # half-finished download would otherwise be found out after uploading gigabytes of
+    # it, by 'qm set --import-from' failing with something about the image format.
+    $header = [byte[]]::new(8)
+    $stream = [System.IO.File]::OpenRead($Image)
+    try { $null = $stream.Read($header, 0, 8) } finally { $stream.Dispose() }
+
+    if ($header[0] -eq 0x51 -and $header[1] -eq 0x46 -and $header[2] -eq 0x49 -and $header[3] -eq 0xFB) {
+        Write-Check 'image format' 'ok' "QCOW2 version $([int]$header[7])."
+    }
+    else {
+        $seen = [System.Text.Encoding]::ASCII.GetString($header[0..3]) -replace '[^\x20-\x7E]', '.'
+        Write-Check 'image format' 'fail' "'$([System.IO.Path]::GetFileName($Image))' does not start with the QCOW2 magic (reads '$seen')." `
+            'Take the .qcow2 Omnissa publishes for Nutanix and OpenShift. A .ova renamed to .qcow2 is not one.'
+    }
 }
 
 $remoteStat = Invoke-Node -Argument @('stat', '-c', '%s', $stagedPath) -AllowFailure
@@ -788,14 +804,30 @@ else {
 
 # ---- free space, when something is to be uploaded ----
 if ($Image -and -not $imageOnNode) {
-    $freeRaw = (Invoke-Node -Argument @('df', '--output=avail', '-B1', $StagingDir) -AllowFailure)
-    if ($freeRaw.ExitCode -eq 0) {
+    # The staging directory is usually created later in the run, so asking df about it
+    # fails and the check quietly does not happen - which is how 6 GB gets uploaded to a
+    # node with no room for it. Walk up to a directory that exists.
+    $probe = $StagingDir
+    while ($probe -and $probe -ne '/' -and (Invoke-Node -Argument @('test', '-d', $probe) -AllowFailure).ExitCode -ne 0) {
+        $parent = $probe.TrimEnd('/')
+        $parent = $parent.Substring(0, [Math]::Max(1, $parent.LastIndexOf('/')))
+        if ($parent -eq $probe) { break }
+        $probe = $parent
+    }
+
+    $freeRaw = (Invoke-Node -Argument @('df', '--output=avail', '-B1', $probe) -AllowFailure)
+    if ($freeRaw.ExitCode -ne 0) {
+        Write-Check 'free space' 'warn' "Could not read free space for '$StagingDir'." 'Check it on the node before uploading several gigabytes.'
+    }
+    else {
         $free = [int64](($freeRaw.StdOut -split "`r?`n" | Where-Object { $_ -match '^\d+$' } | Select-Object -First 1))
+        $where = if ($probe -eq $StagingDir) { $StagingDir } else { "$probe (which will hold $StagingDir)" }
         if ($free -gt $localSize * 1.1) {
-            Write-Check 'free space' 'ok' "$([math]::Round($free / 1GB, 1)) GB available in $StagingDir."
+            Write-Check 'free space' 'ok' "$([math]::Round($free / 1GB, 1)) GB available on $where."
         }
         else {
-            Write-Check 'free space' 'fail' "$([math]::Round($free / 1GB, 1)) GB in $StagingDir, image is $([math]::Round($localSize / 1GB, 2)) GB." 'Free some space or use -StagingDir.'
+            Write-Check 'free space' 'fail' "$([math]::Round($free / 1GB, 1)) GB on $where, image is $([math]::Round($localSize / 1GB, 2)) GB." `
+                'Free some space, or point -StagingDir at a filesystem with room.'
         }
     }
 }
