@@ -943,9 +943,19 @@ if ($IniFile) {
 # ===========================================================================
 # The interfaces
 # ===========================================================================
-$script:Nic = @(Resolve-UagNic -Ini $ini -IpArg $Ip -NetmaskArg $Netmask ``
-    -BridgeArg $Bridge -VlanArg $Vlan ``
-    -BridgeGiven $script:BridgeGiven -VlanGiven $script:VlanGiven)
+# Splatted rather than continued across lines: a backtick at a line end is one
+# keystroke away from being a literal backtick, and then every argument after it
+# becomes its own statement.
+$nicArgs = @{
+    Ini          = $ini
+    IpArg        = $Ip
+    NetmaskArg   = $Netmask
+    BridgeArg    = $Bridge
+    VlanArg      = $Vlan
+    BridgeGiven  = $script:BridgeGiven
+    VlanGiven    = $script:VlanGiven
+}
+$script:Nic = @(Resolve-UagNic @nicArgs)
 
 # ---- how big ----
 $deploymentOption = Get-IniValue $ini 'General' 'deploymentOption'
